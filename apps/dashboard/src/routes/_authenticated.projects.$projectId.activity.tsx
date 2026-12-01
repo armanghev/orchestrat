@@ -3,13 +3,8 @@ import { PageState } from "@/components/dashboard/page";
 import { TopToolbarActions } from "@/components/app-shell/app-shell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardHeader,
-  CardTitle,
-  CardDescription,
-  CardContent
-} from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
+import { relativeTime } from "@/features/attention/attention-copy";
 import {
   Empty,
   EmptyHeader,
@@ -130,14 +125,7 @@ function ActivityRoute() {
         </Button>
       </TopToolbarActions>
       <Card>
-        <CardHeader>
-          <CardTitle>
-            <h2>Project timeline</h2>
-          </CardTitle>
-          <CardDescription>
-            Most recent first. Consecutive document saves are grouped.
-          </CardDescription>
-        </CardHeader>
+        <h2 className="sr-only">Project timeline</h2>
         <CardContent>
           {!events.length ? (
             <Empty className="min-h-72">
@@ -183,19 +171,19 @@ function ActivityRoute() {
                 return (
                   <li
                     key={event.id}
-                    className="relative flex gap-4 pb-7 last:pb-0"
+                    className="relative flex gap-3 pb-4 last:pb-0"
                   >
                     <div
-                      className="absolute left-4 top-9 bottom-0 w-px bg-border"
+                      className="absolute left-3.5 top-8 bottom-0 w-px bg-border"
                       aria-hidden="true"
                     />
-                    <span className="relative flex size-8 shrink-0 items-center justify-center rounded-full border bg-card">
+                    <span className="relative flex size-7 shrink-0 items-center justify-center rounded-full border bg-card">
                       <Icon
-                        className="size-4 text-muted-foreground"
+                        className="size-3.5 text-muted-foreground"
                         aria-hidden="true"
                       />
                     </span>
-                    <div className="min-w-0 flex-1 pt-1">
+                    <div className="min-w-0 flex-1 pt-0.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <h3 className="text-sm font-medium">
                           {actor} {activityVerb(event.type, event.payload)}{" "}
@@ -226,14 +214,18 @@ function ActivityRoute() {
                         </h3>
                         <span className="flex items-center gap-2 text-xs text-muted-foreground">
                           {otherBranch ? <span>in {otherBranch}</span> : null}
-                          <time dateTime={event.occurred_at}>
-                            {new Date(event.occurred_at).toLocaleString()}
+                          <time
+                            dateTime={event.occurred_at}
+                            title={new Date(event.occurred_at).toLocaleString()}
+                            className="tabular-nums"
+                          >
+                            {relativeTime(event.occurred_at, Date.now())}
                           </time>
                         </span>
                       </div>
                       {task ? (
-                        <p className="mt-1.5 truncate text-xs text-muted-foreground">
-                          {task.key} · {task.title}
+                        <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                          {task.title}
                         </p>
                       ) : null}
                     </div>

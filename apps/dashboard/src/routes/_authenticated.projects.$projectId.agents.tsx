@@ -167,31 +167,23 @@ function AgentsRoute() {
               <Card key={agent.id}>
                 <CardHeader>
                   <CardTitle>
-                    <h2 className="flex items-center gap-2">
-                      <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border bg-muted/50">
-                        <Bot className="size-4 text-muted-foreground" />
-                      </span>
-                      <span className="truncate" title={agent.name}>
-                        {agent.name}
-                      </span>
+                    <h2 className="truncate" title={agent.name}>
+                      {agent.name}
                     </h2>
                   </CardTitle>
-                  <CardDescription>
-                    {state === "online" && item?.branch_id
-                      ? elsewhere
-                        ? `Online on ${elsewhere}`
-                        : "Online on this branch"
-                      : "Agent runtime"}
-                  </CardDescription>
+                  {/* The badge already says online; only call out another branch. */}
+                  {state === "online" && elsewhere ? (
+                    <CardDescription>On {elsewhere}</CardDescription>
+                  ) : null}
                   <CardAction>
                     <StatusBadge status={state} />
                   </CardAction>
                 </CardHeader>
                 <CardContent>
-                  <dl className="grid gap-4 text-sm">
+                  <dl className="grid gap-3 text-sm">
                     <div>
                       <dt className="text-xs text-muted-foreground">Status</dt>
-                      <dd className="mt-1.5">
+                      <dd className="mt-1">
                         {agent.status === "active" ? (
                           <AgentAttentionLine
                             loading={attention.isPending}
@@ -212,7 +204,7 @@ function AgentsRoute() {
                       <dt className="text-xs text-muted-foreground">
                         Current task
                       </dt>
-                      <dd className="mt-1.5 font-medium">
+                      <dd className="mt-1 font-medium">
                         {task ? (
                           `${task.key} · ${task.title}`
                         ) : item?.current_task_id && elsewhere ? (
@@ -230,7 +222,7 @@ function AgentsRoute() {
                       <dt className="text-xs text-muted-foreground">
                         Recent activity
                       </dt>
-                      <dd className="mt-1.5 text-sm first-letter:uppercase">
+                      <dd className="mt-1 text-sm first-letter:uppercase">
                         {activity
                           ? activity.type.replace(/[._]/g, " ")
                           : "None recorded"}

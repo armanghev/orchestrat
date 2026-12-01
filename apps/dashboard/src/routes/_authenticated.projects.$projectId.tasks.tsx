@@ -593,7 +593,7 @@ function TasksRoute() {
                                   <span className="block font-mono text-xs font-normal text-muted-foreground">
                                     {task.key}
                                   </span>
-                                  <span className="mt-2 block text-sm font-medium leading-relaxed">
+                                  <span className="mt-1 block text-sm font-medium leading-snug">
                                     {task.title}
                                   </span>
                                 </button>
@@ -601,15 +601,25 @@ function TasksRoute() {
                               <OpenBlockLine overlay={overlays.get(task.id)} />
                             </CardHeader>
                             <CardContent className="flex items-center justify-between gap-2">
-                              <Badge
-                                variant={
-                                  task.priority === "urgent"
-                                    ? "destructive"
-                                    : "secondary"
-                                }
-                              >
-                                {task.priority} priority
-                              </Badge>
+                              {/* Only urgent and high earn a pill; the rest stay quiet. */}
+                              {task.priority === "urgent" ||
+                              task.priority === "high" ? (
+                                <Badge
+                                  variant={
+                                    task.priority === "urgent"
+                                      ? "destructive"
+                                      : "secondary"
+                                  }
+                                >
+                                  {task.priority} priority
+                                </Badge>
+                              ) : task.priority === "none" ? (
+                                <span />
+                              ) : (
+                                <span className="text-xs text-muted-foreground">
+                                  {task.priority} priority
+                                </span>
+                              )}
                               <span className="flex items-center gap-2">
                                 <UnreadBadge overlay={overlays.get(task.id)} />
                                 {task.comment_count > 0 ? (

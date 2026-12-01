@@ -1,16 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useRouter } from "@tanstack/react-router";
-import {
-  ArrowUpRight,
-  Bot,
-  CheckCheck,
-  CircleAlert,
-  ListTodo,
-  Activity,
-  CircleCheck,
-  Scale,
-  Timer
-} from "lucide-react";
+import { ArrowUpRight, Bot, CircleCheck, Scale, Timer } from "lucide-react";
 import type { ProjectContext } from "@/features/hierarchy/catalog";
 import {
   agentPresenceQueryOptions,
@@ -19,6 +9,12 @@ import {
   tasksQueryOptions
 } from "@/features/coordination/query-options";
 import { derivePresence, onBranch } from "@/features/agents/presence";
+import { relativeTime } from "@/features/attention/attention-copy";
+import {
+  activitySuffix,
+  activityTaskId,
+  activityVerb
+} from "@/features/coordination/activity-copy";
 import { useBranch } from "@/features/branches/branch-context";
 import { DashboardApiError } from "@/lib/api/client";
 import { PageState, StatusBadge } from "@/components/dashboard/page";
@@ -29,10 +25,8 @@ import {
   CardTitle,
   CardDescription,
   CardAction,
-  CardContent,
-  CardFooter
+  CardContent
 } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import {
   Empty,
   EmptyHeader,
@@ -156,43 +150,33 @@ export function OverviewPage({ context }: { context: ProjectContext }) {
           {
             label: "Online agents",
             value: online.length,
-            detail: `${working.length} working · ${online.length - working.length} idle`,
-            icon: Bot
+            detail: `${working.length} working · ${online.length - working.length} idle`
           },
           {
             label: "Active tasks",
             value: active,
-            detail: "Claimed or in progress",
-            icon: ListTodo
+            detail: "Claimed or in progress"
           },
           {
             label: "Needs attention",
             value: needingAttention.length,
-            detail: "Blocked or waiting for review",
-            icon: CircleAlert
+            detail: "Blocked or waiting for review"
           },
           {
             label: "Completed tasks",
             value: completed,
-            detail: `${taskCards.length} tasks on this branch`,
-            icon: CheckCheck
+            detail: `${taskCards.length} tasks on this branch`
           }
-        ].map(({ label, value, detail, icon: Icon }) => (
-          <Card key={label} className="metric-card">
+        ].map(({ label, value, detail }) => (
+          <Card key={label} size="sm" className="metric-card">
             <CardHeader>
               <CardDescription>{label}</CardDescription>
-              <CardAction>
-                <span className="flex size-8 items-center justify-center rounded-lg border bg-background">
-                  <Icon
-                    className="size-4 text-muted-foreground"
-                    aria-hidden="true"
-                  />
-                </span>
-              </CardAction>
             </CardHeader>
             <CardContent>
-              <p className="text-3xl font-semibold tracking-tight">{value}</p>
-              <p className="mt-2 text-xs text-muted-foreground">{detail}</p>
+              <p className="text-2xl font-semibold tabular-nums tracking-tight">
+                {value}
+              </p>
+              <p className="mt-1 text-xs text-muted-foreground">{detail}</p>
             </CardContent>
           </Card>
         ))}
@@ -203,12 +187,6 @@ export function OverviewPage({ context }: { context: ProjectContext }) {
             <CardTitle>
               <h2>Work at a glance</h2>
             </CardTitle>
-            <CardDescription>
-              Where your project stands right now.
-            </CardDescription>
-            <CardAction>
-              <Badge variant="outline">{taskCards.length} tasks</Badge>
-            </CardAction>
           </CardHeader>
           <CardContent className="flex flex-col gap-5">
             <div className="flex items-end justify-between">
@@ -260,22 +238,12 @@ export function OverviewPage({ context }: { context: ProjectContext }) {
               ))}
             </dl>
           </CardContent>
-          <CardFooter>
-            <span className="text-xs text-muted-foreground">
-              {context.organization.name} ·{" "}
-              <span className="font-mono">{project.slug}</span> ·{" "}
-              {agents.data!.agents.length} configured agents
-            </span>
-          </CardFooter>
         </Card>
         <Card>
           <CardHeader>
             <CardTitle>
               <h2>Tasks needing attention</h2>
             </CardTitle>
-            <CardDescription>
-              Your next decisions, in one place.
-            </CardDescription>
           </CardHeader>
           <CardContent>
             {needingAttention.length ? (
@@ -322,9 +290,6 @@ export function OverviewPage({ context }: { context: ProjectContext }) {
             <CardTitle>
               <h2>Current agent work</h2>
             </CardTitle>
-            <CardDescription>
-              Live assignments across your connected agents.
-            </CardDescription>
             <CardAction>
               <Button
                 asChild
@@ -357,8 +322,7 @@ export function OverviewPage({ context }: { context: ProjectContext }) {
                     return (
                       <TableRow key={item.agent_id}>
                         <TableCell>
-                          <span className="flex items-center gap-2 font-medium">
-                            <Bot className="size-4 text-muted-foreground" />
+                          <span className="font-medium">
                             {agentById.get(item.agent_id)?.name ??
                               "Unknown agent"}
                           </span>
@@ -402,9 +366,6 @@ export function OverviewPage({ context }: { context: ProjectContext }) {
             <CardTitle>
               <h2>Recent activity</h2>
             </CardTitle>
-            <CardDescription>
-              The latest updates from your project.
-            </CardDescription>
             <CardAction>
               <Button
                 asChild
@@ -423,25 +384,41 @@ export function OverviewPage({ context }: { context: ProjectContext }) {
           </CardHeader>
           <CardContent>
             {meaningfulEvents.length ? (
-              <ol className="flex flex-col gap-5">
-                {meaningfulEvents.map((event) => (
-                  <li key={event.id} className="flex items-start gap-3">
-                    <span className="flex size-7 shrink-0 items-center justify-center rounded-full border">
-                      <Activity className="size-3.5 text-muted-foreground" />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="text-sm first-letter:uppercase">
-                        {event.type.replace(/[._]/g, " ")}
+              <ol className="flex flex-col divide-y">
+                {meaningfulEvents.map((event) => {
+                  const taskId = activityTaskId(event);
+                  const actor = event.actor_agent_id
+                    ? agentById.get(event.actor_agent_id)?.name
+                    : undefined;
+                  return (
+                    <li
+                      key={event.id}
+                      className="flex items-baseline justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+                    >
+                      <p
+                        className={`min-w-0 truncate text-sm ${actor ? "" : "first-letter:uppercase"}`}
+                      >
+                        {actor ? `${actor} ` : ""}
+                        {activityVerb(event.type, event.payload)}{" "}
+                        <span className="font-mono text-xs">
+                          {taskId ? taskById.get(taskId)?.key : ""}
+                        </span>
+                        {activitySuffix(event, (participant) =>
+                          participant.type === "agent"
+                            ? agentById.get(participant.id)?.name
+                            : undefined
+                        )}
                       </p>
                       <time
                         dateTime={event.occurred_at}
-                        className="mt-1 block text-xs text-muted-foreground"
+                        title={new Date(event.occurred_at).toLocaleString()}
+                        className="shrink-0 text-xs text-muted-foreground tabular-nums"
                       >
-                        {new Date(event.occurred_at).toLocaleString()}
+                        {relativeTime(event.occurred_at, Date.now())}
                       </time>
-                    </div>
-                  </li>
-                ))}
+                    </li>
+                  );
+                })}
               </ol>
             ) : (
               <Empty className="min-h-48">
