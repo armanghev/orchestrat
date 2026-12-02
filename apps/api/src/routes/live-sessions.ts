@@ -209,16 +209,18 @@ export async function humanLiveSessionRoutes(
   app.post(
     "/projects/:projectId/live-sessions/:liveSessionId/turns",
     async (request, reply) =>
-      reply
-        .code(201)
-        .send(
-          await live.startHumanTurn(
+      reply.code(201).send(
+        await (async () => {
+          const body = startLiveTurnRequestSchema.parse(request.body);
+          return live.startHumanTurn(
             request.userId,
             project(request),
             ids(liveSessionParamsSchema, request).liveSessionId,
-            startLiveTurnRequestSchema.parse(request.body).prompt
-          )
-        )
+            body.prompt,
+            body.options
+          );
+        })()
+      )
   );
   app.get(
     "/projects/:projectId/live-sessions/:liveSessionId/turns/:turnId/events",

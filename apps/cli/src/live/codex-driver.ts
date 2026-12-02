@@ -1,12 +1,15 @@
 import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { spawn as nodeSpawn } from "node:child_process";
 import { createInterface } from "node:readline";
+import type { LiveChoice, LiveTurnOptions } from "@orchestrat/protocol";
 import {
   clip,
+  effortLabel,
   summarizeToolInput,
   SUMMARY_LIMIT,
   TEXT_LIMIT,
   type AgentDriver,
+  type DriverCapabilities,
   type TurnHandlers,
   type TurnOutcome
 } from "./driver.js";
@@ -58,6 +61,10 @@ export class CodexDriver implements AgentDriver {
   private exitListeners: ((reason: string) => void)[] = [];
   private exited = false;
   private stderrTail = "";
+  private model: string | null = null;
+  private effort: string | null = null;
+  private speed: string | null = null;
+  private catalog?: Message[];
 
   constructor(private readonly options: CodexDriverOptions) {}
 
@@ -129,9 +136,121 @@ export class CodexDriver implements AgentDriver {
     if (typeof thread?.id !== "string")
       throw new Error("Codex didn't start a thread");
     this.threadId = thread.id;
+    if (typeof response.model === "string") this.model = response.model;
+    if (typeof response.reasoningEffort === "string")
+      this.effort = response.reasoningEffort;
+    this.speed =
+      typeof response.serviceTier === "string"
+        ? response.serviceTier
+        : "default";
   }
 
-  async runTurn(prompt: string, handlers: TurnHandlers): Promise<TurnOutcome> {
+  async capabilities(): Promise<DriverCapabilities> {
+    if (!this.catalog) {
+      const listed: Message = await this.request("model/list", {}).catch(
+        () => ({})
+      );
+      this.catalog = (
+        Array.isArray(listed.data) ? (listed.data as Message[]) : []
+      ).filter((model) => model && model.hidden !== true);
+    }
+    const catalog = this.catalog;
+    const current = catalog.find(
+      (model) => model.id === this.model || model.model === this.model
+    );
+    const source = current ?? catalog.find((model) => model.isDefault === true);
+    const models: LiveChoice[] = catalog.map((model) => ({
+      id: String(model.id),
+      label: String(model.displayName ?? model.id),
+      ...(typeof model.description === "string" && model.description
+        ? { description: clip(model.description, 500) }
+        : {})
+    }));
+    // A custom provider's model isn't in the catalog; still show it.
+    if (this.model && !current)
+      models.unshift({ id: this.model, label: this.model });
+    const efforts = (
+      Array.isArray(source?.supportedReasoningEfforts)
+        ? (source.supportedReasoningEfforts as Message[])
+        : []
+    ).map((option) => ({
+      id: String(option.reasoningEffort),
+      label: effortLabel(String(option.reasoningEffort)),
+      ...(typeof option.description === "string"
+        ? { description: clip(option.description, 500) }
+        : {})
+    }));
+    const tiers = Array.isArray(source?.serviceTiers)
+      ? (source.serviceTiers as Message[])
+      : [];
+    const skills: Message = await this.request("skills/list", {
+      cwds: [this.options.cwd]
+    }).catch(() => ({}));
+    const entries = Array.isArray(skills.data)
+      ? (skills.data as Message[])
+      : [];
+    return {
+      models,
+      model: this.model,
+      efforts,
+      effort:
+        this.effort ??
+        (typeof source?.defaultReasoningEffort === "string"
+          ? source.defaultReasoningEffort
+          : null),
+      speeds: tiers.length
+        ? [
+            { id: "default", label: "Standard" },
+            ...tiers.map((tier) => ({
+              id: String(tier.id),
+              label: String(tier.name ?? tier.id),
+              ...(typeof tier.description === "string"
+                ? { description: clip(tier.description, 500) }
+                : {})
+            }))
+          ]
+        : [],
+      speed: tiers.length ? this.speed : null,
+      commands: entries
+        .flatMap((entry) =>
+          Array.isArray(entry.skills) ? (entry.skills as Message[]) : []
+        )
+        .filter(
+          (skill) => skill.enabled !== false && typeof skill.name === "string"
+        )
+        .map((skill) => ({
+          name: String(skill.name),
+          description: clip(String(skill.description ?? ""), 500),
+          kind: "skill" as const,
+          ...(typeof skill.path === "string" ? { path: skill.path } : {})
+        }))
+        .slice(0, 500)
+    };
+  }
+
+  /** Turn input: the prompt, then skills and file mentions as their own items. */
+  private input(prompt: string, options?: LiveTurnOptions | null) {
+    const text: Message = { type: "text", text: prompt, text_elements: [] };
+    const items: Message[] = [text];
+    for (const item of options?.attachments ?? []) {
+      if (item.type === "file")
+        items.push({
+          type: "mention",
+          name: item.name.split("/").at(-1) ?? item.name,
+          path: item.path ?? item.name
+        });
+      else if (item.path)
+        items.push({ type: "skill", name: item.name, path: item.path });
+      else text.text = `${String(text.text)} ${"$"}${item.name}`;
+    }
+    return items;
+  }
+
+  async runTurn(
+    prompt: string,
+    handlers: TurnHandlers,
+    options?: LiveTurnOptions | null
+  ): Promise<TurnOutcome> {
     if (this.exited || !this.threadId)
       return { status: "failed", result: "", error: "Codex isn't running." };
     if (this.turn) throw new Error("A turn is already running");
@@ -139,10 +258,38 @@ export class CodexDriver implements AgentDriver {
       this.turn = { handlers, resolve, interrupted: false, lastMessage: "" };
     });
     try {
+      const overrides: Message = {};
+      const changed: string[] = [];
+      if (options?.model && options.model !== this.model) {
+        overrides.model = options.model;
+        changed.push(`model ${options.model}`);
+      }
+      if (options?.effort && options.effort !== this.effort) {
+        overrides.effort = options.effort;
+        changed.push(`effort ${effortLabel(options.effort).toLowerCase()}`);
+      }
+      if (options?.speed && options.speed !== this.speed) {
+        overrides.serviceTier = options.speed;
+        changed.push(
+          options.speed === "default"
+            ? "standard speed"
+            : `speed ${options.speed}`
+        );
+      }
       const response = await this.request("turn/start", {
         threadId: this.threadId,
-        input: [{ type: "text", text: prompt, text_elements: [] }]
+        input: this.input(prompt, options),
+        ...overrides
       });
+      // Codex keeps these for the turns that follow.
+      if (options?.model) this.model = options.model;
+      if (options?.effort) this.effort = options.effort;
+      if (options?.speed) this.speed = options.speed;
+      if (changed.length)
+        handlers.onEvent({
+          kind: "status",
+          text: `Using ${changed.join(", ")}`
+        });
       const started = response.turn as Message | undefined;
       const turn = this.turn as ActiveTurn | undefined;
       if (turn && typeof started?.id === "string") {

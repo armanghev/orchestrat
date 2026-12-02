@@ -30,6 +30,9 @@ type Api = Pick<
 type QueueItem =
   { kind: "local"; prompt: string } | { kind: "remote"; turn: LiveTurn };
 
+/** Most files a session offers for @ mentions. */
+export const FILE_LIMIT = 5000;
+
 type PendingApproval = {
   approvalId?: string;
   request: ApprovalRequest;
@@ -44,6 +47,8 @@ export type LiveRunnerOptions = {
   terminal: LiveTerminal;
   /** Names agents for turn headers and for the prompt an agent sees. */
   agentName?: (agentId: string) => Promise<string | undefined>;
+  /** Repository files offered for @ mentions in the dashboard. */
+  files?: () => Promise<string[]>;
   /** Keeps the agent session (presence, claims) alive. */
   heartbeat?: () => Promise<unknown>;
   heartbeatMs?: number;
@@ -90,6 +95,7 @@ export class LiveRunner {
   private session: LiveSession;
   private ended?: (reason: string) => void;
   private interruptPressedAt = 0;
+  private files: string[] = [];
 
   constructor(private readonly options: LiveRunnerOptions) {
     this.session = options.liveSession;
@@ -111,6 +117,7 @@ export class LiveRunner {
     driver.onExit((reason) => this.stop(reason));
     void this.commandLoop();
     void this.worker();
+    void this.reportCapabilities(true);
     if (this.options.heartbeat) void this.heartbeatLoop();
     return finished;
   }
@@ -207,6 +214,25 @@ export class LiveRunner {
 
   // ---------------------------------------------------------- server side
 
+  /** Tells the dashboard which models, efforts and commands it can offer. */
+  private async reportCapabilities(withFiles = false) {
+    try {
+      if (withFiles && this.options.files)
+        this.files = (await this.options.files().catch(() => [])).slice(
+          0,
+          FILE_LIMIT
+        );
+      const capabilities = await this.options.driver.capabilities();
+      if (this.stopped) return;
+      const { live_session } = await this.options.api.update(this.session.id, {
+        capabilities: { ...capabilities, files: this.files }
+      });
+      this.session = live_session;
+    } catch {
+      // The dashboard just won't offer the pickers.
+    }
+  }
+
   private async heartbeatLoop() {
     while (!this.stopped) {
       await (this.options.sleep ?? abortableSleep)(
@@ -279,6 +305,7 @@ export class LiveRunner {
     const { api, terminal, driver } = this.options;
     let turn: LiveTurn;
     let prompt: string;
+    let options: LiveTurn["options"] = null;
     try {
       if (item.kind === "local") {
         turn = (await api.startLocalTurn(this.session.id, item.prompt)).turn;
@@ -299,6 +326,7 @@ export class LiveRunner {
           turn.origin.type === "agent"
             ? agentTurnPrompt(turn, from)
             : turn.prompt;
+        options = turn.options;
       }
     } catch (error) {
       // A remote turn cancelled in the meantime is simply skipped.
@@ -325,10 +353,14 @@ export class LiveRunner {
     this.current = { turnId: turn.id, approvals: new Map() };
     let outcome: TurnOutcome;
     try {
-      outcome = await driver.runTurn(prompt, {
-        onEvent: (event) => this.event(turn.id, event),
-        onApproval: (request) => this.approval(turn.id, request)
-      });
+      outcome = await driver.runTurn(
+        prompt,
+        {
+          onEvent: (event) => this.event(turn.id, event),
+          onApproval: (request) => this.approval(turn.id, request)
+        },
+        options
+      );
     } catch (error) {
       outcome = { status: "failed", result: "", error: message(error) };
     }
@@ -346,6 +378,8 @@ export class LiveRunner {
       .catch((error) =>
         terminal.print(`(couldn't record the turn's result: ${message(error)})`)
       );
+    if (options?.model || options?.effort || options?.speed)
+      await this.reportCapabilities();
     const id = driver.externalSessionId();
     if (id && id !== this.session.external_session_id)
       await api

@@ -10,6 +10,7 @@ import {
   type LiveSessionResponse,
   type LiveSessionsResponse,
   type LiveTurnEventsResponse,
+  type LiveTurnOptions,
   type LiveTurnResponse
 } from "@orchestrat/protocol";
 import {
@@ -1379,11 +1380,12 @@ export class ApiClient {
   startLiveTurn(
     projectId: string,
     liveSessionId: string,
-    prompt: string
+    prompt: string,
+    options?: LiveTurnOptions
   ): Promise<LiveTurnResponse> {
     return this.request(
       `${this.livePath(projectId, liveSessionId)}/turns`,
-      { method: "POST", body: { prompt } },
+      { method: "POST", body: options ? { prompt, options } : { prompt } },
       liveTurnResponseSchema
     );
   }

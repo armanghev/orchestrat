@@ -425,3 +425,67 @@ test("wrapper routes belong to the agent that opened the session", async () => {
     await app.close();
   }
 });
+
+test("the wrapper reports what its agent supports and turns carry options", async () => {
+  const { app, asAgent, asHuman, createAgent, openLive } = await setup();
+  try {
+    const codex = await createAgent("codex");
+    const live = await openLive(codex, "codex");
+    const reported = await asAgent(
+      codex,
+      "PATCH",
+      `/live-sessions/${live.id}`,
+      {
+        capabilities: {
+          models: [{ id: "gpt-5", label: "GPT-5" }],
+          model: "gpt-5",
+          efforts: [
+            { id: "low", label: "Low" },
+            { id: "high", label: "High" }
+          ],
+          effort: "high",
+          commands: [{ name: "review", description: "Review", kind: "skill" }],
+          files: ["src/app.ts"]
+        }
+      }
+    );
+    assert.equal(reported.statusCode, 200, reported.body);
+
+    // The list leaves the file index out; the session's own page has it.
+    const listed = (await asHuman("alice", "GET", "/live-sessions")).json();
+    assert.deepEqual(listed.live_sessions[0].capabilities.files, []);
+    const detail = (
+      await asHuman("alice", "GET", `/live-sessions/${live.id}`)
+    ).json();
+    assert.equal(detail.live_session.capabilities.effort, "high");
+    assert.deepEqual(detail.live_session.capabilities.files, ["src/app.ts"]);
+    assert.deepEqual(detail.live_session.capabilities.speeds, []);
+
+    const queued = await asHuman(
+      "alice",
+      "POST",
+      `/live-sessions/${live.id}/turns`,
+      {
+        prompt: "Review this",
+        options: {
+          effort: "low",
+          attachments: [{ type: "skill", name: "review" }]
+        }
+      }
+    );
+    assert.equal(queued.statusCode, 201, queued.body);
+    const commands = (
+      await asAgent(
+        codex,
+        "GET",
+        `/live-sessions/${live.id}/commands?timeout_ms=0`
+      )
+    ).json();
+    assert.deepEqual(commands.turns[0].options, {
+      effort: "low",
+      attachments: [{ type: "skill", name: "review" }]
+    });
+  } finally {
+    await app.close();
+  }
+});

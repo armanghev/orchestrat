@@ -15,10 +15,12 @@ import {
   type CreateLiveApprovalRequest,
   type FinishLiveTurnRequest,
   type LiveApproval,
+  type LiveCapabilities,
   type LiveCommandsResponse,
   type LiveEvent,
   type LiveSession,
   type LiveTurn,
+  type LiveTurnOptions,
   type LiveTurnStatus,
   type OpenLiveSessionRequest,
   type ResolveLiveApprovalRequest,
@@ -63,6 +65,7 @@ export const turnJson = (row: TurnRow): LiveTurn => ({
   project_id: row.projectId,
   live_session_id: row.liveSessionId,
   prompt: row.prompt,
+  options: (row.options as LiveTurn["options"]) ?? null,
   origin: {
     type: row.originType as LiveTurn["origin"]["type"],
     user_id: row.originUserId,
@@ -228,17 +231,25 @@ export class LiveSessionService {
           ...(input.accepts_agent_turns === undefined
             ? {}
             : { acceptsAgentTurns: input.accepts_agent_turns }),
+          ...(input.capabilities === undefined
+            ? {}
+            : { capabilities: input.capabilities }),
           lastSeenAt: new Date(this.clock()),
           updatedAt: new Date(this.clock())
         })
         .where(eq(liveSessions.id, row.id))
         .returning();
-      await insertProjectEvent(tx, {
-        projectId: row.projectId,
-        actorAgentId: principal.agentId,
-        entityId: row.id,
-        type: "live.updated"
-      });
+      // Capabilities alone aren't activity anyone needs to see.
+      if (
+        input.external_session_id !== undefined ||
+        input.accepts_agent_turns !== undefined
+      )
+        await insertProjectEvent(tx, {
+          projectId: row.projectId,
+          actorAgentId: principal.agentId,
+          entityId: row.id,
+          type: "live.updated"
+        });
       return { live_session: await this.sessionJson(tx, updated) };
     });
   }
@@ -820,8 +831,12 @@ export class LiveSessionService {
         )
       )
       .orderBy(asc(liveApprovals.createdAt));
+    const session = await this.sessionJson(this.db, row);
     return {
-      live_session: await this.sessionJson(this.db, row),
+      live_session: {
+        ...session,
+        capabilities: (row.capabilities as LiveCapabilities | null) ?? null
+      },
       turns: turns.reverse().map(turnJson),
       approvals: approvals.map(approvalJson)
     };
@@ -867,7 +882,8 @@ export class LiveSessionService {
     userId: string,
     projectId: string,
     liveSessionId: string,
-    prompt: string
+    prompt: string,
+    options?: LiveTurnOptions
   ) {
     await this.permissions.projectEditor(userId, projectId);
     const result = await this.db.transaction(async (tx) => {
@@ -881,6 +897,7 @@ export class LiveSessionService {
           projectId,
           liveSessionId: row.id,
           prompt,
+          options: options ?? null,
           originType: "human",
           originUserId: userId,
           depth: 0,
@@ -1295,6 +1312,10 @@ export class LiveSessionService {
       accepts_agent_turns: row.acceptsAgentTurns,
       external_session_id: row.externalSessionId,
       current_turn_id: running?.id ?? null,
+      // The file list can be long, so only the session's own page gets it.
+      capabilities: row.capabilities
+        ? { ...(row.capabilities as LiveCapabilities), files: [] }
+        : null,
       queued_turns: active.filter((turn) => turn.status === "queued").length,
       last_seen_at: row.lastSeenAt.toISOString(),
       created_at: row.createdAt.toISOString(),

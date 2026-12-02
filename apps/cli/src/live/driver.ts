@@ -1,4 +1,9 @@
-import type { LiveEventInput, LiveHarness } from "@orchestrat/protocol";
+import type {
+  LiveCapabilities,
+  LiveEventInput,
+  LiveHarness,
+  LiveTurnOptions
+} from "@orchestrat/protocol";
 
 export type ApprovalRequest = {
   /** The harness's own id for this prompt. */
@@ -29,12 +34,25 @@ export interface AgentDriver {
   start(): Promise<void>;
   /** The harness's own session/thread id, once known. */
   externalSessionId(): string | undefined;
-  runTurn(prompt: string, handlers: TurnHandlers): Promise<TurnOutcome>;
+  /**
+   * Runs one turn. Options the person picked in the dashboard (model,
+   * effort, speed, attachments) apply to this turn and the ones after it.
+   */
+  runTurn(
+    prompt: string,
+    handlers: TurnHandlers,
+    options?: LiveTurnOptions | null
+  ): Promise<TurnOutcome>;
+  /** The models, efforts, speeds and commands the agent offers right now. */
+  capabilities(): Promise<DriverCapabilities>;
   interrupt(): void;
   close(): Promise<void>;
   /** Fires once if the process ends on its own. */
   onExit(listener: (reason: string) => void): void;
 }
+
+/** Capabilities minus the file list, which the runner adds. */
+export type DriverCapabilities = Omit<LiveCapabilities, "files">;
 
 export const TEXT_LIMIT = 8000;
 export const SUMMARY_LIMIT = 500;
@@ -78,4 +96,41 @@ export function resultText(content: unknown): string {
       .join("\n");
   if (content === undefined || content === null) return "";
   return JSON.stringify(content);
+}
+
+/** "xhigh" → "Extra high", "low" → "Low". */
+export function effortLabel(effort: string) {
+  if (effort === "xhigh") return "Extra high";
+  return effort.charAt(0).toUpperCase() + effort.slice(1);
+}
+
+/**
+ * Writes attachments into the prompt the way Claude Code reads typed input:
+ * the first command or skill becomes a leading /command, files become
+ * @path mentions and subagents @agent-name mentions.
+ */
+export function promptWithMentions(
+  prompt: string,
+  attachments: LiveTurnOptions["attachments"]
+) {
+  if (!attachments?.length) return prompt;
+  const commands = attachments.filter(
+    (item) => item.type === "command" || item.type === "skill"
+  );
+  const mentions = attachments
+    .filter((item) => item.type === "file" || item.type === "agent")
+    .map((item) =>
+      item.type === "agent"
+        ? `@agent-${item.name}`
+        : `@${/\s/.test(item.name) ? `"${item.name}"` : item.name}`
+    );
+  const lead = commands[0] ? `/${commands[0].name}` : "";
+  const extra = commands
+    .slice(1)
+    .map((item) => `Also use /${item.name}.`)
+    .join(" ");
+  return [lead, [prompt, mentions.join(" "), extra].filter(Boolean).join(" ")]
+    .filter(Boolean)
+    .join(" ")
+    .trim();
 }

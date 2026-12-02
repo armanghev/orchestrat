@@ -48,6 +48,25 @@ const session: LiveSession = {
   accepts_agent_turns: false,
   external_session_id: null,
   current_turn_id: turnId,
+  capabilities: {
+    models: [
+      { id: "default", label: "Opus" },
+      { id: "haiku", label: "Haiku" }
+    ],
+    model: "default",
+    efforts: [
+      { id: "low", label: "Low" },
+      { id: "high", label: "High" }
+    ],
+    effort: "high",
+    speeds: [],
+    speed: null,
+    commands: [
+      { name: "review", description: "Review the diff", kind: "command" },
+      { name: "explorer", description: "Explores code", kind: "agent" }
+    ],
+    files: ["README.md", "src/app.test.ts"]
+  },
   queued_turns: 0,
   last_seen_at: timestamp,
   created_at: timestamp,
@@ -59,6 +78,7 @@ const turn: LiveTurn = {
   project_id: projectId,
   live_session_id: liveId,
   prompt: "Fix the failing test",
+  options: null,
   origin: {
     type: "local",
     user_id: null,
@@ -173,14 +193,14 @@ describe("live session page", () => {
     );
 
     await user.type(
-      screen.getByRole("textbox", { name: "Message claude-main" }),
+      screen.getByRole("combobox", { name: "Message claude-main" }),
       "Then run lint"
     );
     await user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(prompts).toEqual([{ prompt: "Then run lint" }]));
 
     // Enter sends; Shift+Enter adds a line.
-    const box = screen.getByRole("textbox", { name: "Message claude-main" });
+    const box = screen.getByRole("combobox", { name: "Message claude-main" });
     await waitFor(() => expect(box).toHaveValue(""));
     await user.type(box, "One{Shift>}{Enter}{/Shift}Two{Enter}");
     await waitFor(() =>
@@ -188,6 +208,38 @@ describe("live session page", () => {
         { prompt: "Then run lint" },
         { prompt: "One\nTwo" }
       ])
+    );
+
+    // Pick a model, then attach a command and a file from the / and @ menus.
+    await user.click(screen.getByRole("button", { name: "Model: Opus" }));
+    await user.click(
+      await screen.findByRole("menuitemradio", { name: /Haiku/ })
+    );
+    await waitFor(() => expect(box).toHaveValue(""));
+    await user.type(box, "/rev");
+    expect(
+      await screen.findByRole("option", { name: /\/review/ })
+    ).toBeInTheDocument();
+    await user.keyboard("{Enter}");
+    await user.type(box, "Look at @app");
+    await user.click(
+      await screen.findByRole("option", { name: /src\/app\.test\.ts/ })
+    );
+    expect(
+      screen.getByRole("button", { name: "Remove /review" })
+    ).toBeInTheDocument();
+    await user.type(box, "{Enter}");
+    await waitFor(() =>
+      expect(prompts.at(-1)).toEqual({
+        prompt: "Look at",
+        options: {
+          model: "haiku",
+          attachments: [
+            { type: "command", name: "review" },
+            { type: "file", name: "src/app.test.ts" }
+          ]
+        }
+      })
     );
   });
 });

@@ -65,3 +65,29 @@ export function turnCost(turn: LiveTurn) {
   const cost = turn.usage?.cost_usd;
   return typeof cost === "number" ? `$${cost.toFixed(2)}` : undefined;
 }
+
+/** "Haiku · effort low · /review · src/app.ts" for a turn's own settings. */
+export function turnSettings(turn: LiveTurn, session: LiveSession) {
+  const options = turn.options;
+  if (!options) return undefined;
+  const label = (
+    choices: { id: string; label: string }[] | undefined,
+    id: string
+  ) => choices?.find((choice) => choice.id === id)?.label ?? id;
+  const capabilities = session.capabilities;
+  const parts = [
+    options.model ? label(capabilities?.models, options.model) : undefined,
+    options.effort
+      ? `effort ${label(capabilities?.efforts, options.effort).toLowerCase()}`
+      : undefined,
+    options.speed ? label(capabilities?.speeds, options.speed) : undefined,
+    ...(options.attachments ?? []).map((item) =>
+      item.type === "file"
+        ? item.name
+        : item.type === "agent"
+          ? `@${item.name}`
+          : `/${item.name}`
+    )
+  ].filter(Boolean);
+  return parts.length ? parts.join(" · ") : undefined;
+}

@@ -68,6 +68,58 @@ export const liveTurnOriginSchema = z.object({
 });
 export type LiveTurnOrigin = z.infer<typeof liveTurnOriginSchema>;
 
+/** A choice the dashboard can offer, e.g. a model or an effort level. */
+export const liveChoiceSchema = z.object({
+  id: z.string().min(1).max(200),
+  label: z.string().max(200),
+  description: z.string().max(500).optional()
+});
+export type LiveChoice = z.infer<typeof liveChoiceSchema>;
+
+/** A slash command, skill or subagent the agent offers. */
+export const liveCommandSchema = z.object({
+  name: z.string().min(1).max(200),
+  description: z.string().max(500).default(""),
+  kind: z.enum(["command", "skill", "agent"]),
+  /** Where a skill lives; Codex needs it to attach the skill to a turn. */
+  path: z.string().max(1000).optional()
+});
+export type LiveCommand = z.infer<typeof liveCommandSchema>;
+
+/**
+ * What the wrapped agent supports, reported by the wrapper so the dashboard
+ * can offer it. Empty lists mean the control isn't available.
+ */
+export const liveCapabilitiesSchema = z.object({
+  models: z.array(liveChoiceSchema).max(100).default([]),
+  model: z.string().max(200).nullable().default(null),
+  efforts: z.array(liveChoiceSchema).max(20).default([]),
+  effort: z.string().max(50).nullable().default(null),
+  speeds: z.array(liveChoiceSchema).max(10).default([]),
+  speed: z.string().max(50).nullable().default(null),
+  commands: z.array(liveCommandSchema).max(500).default([]),
+  /** Repository files for @ mentions, relative to the session's folder. */
+  files: z.array(z.string().min(1).max(500)).max(5000).default([])
+});
+export type LiveCapabilities = z.infer<typeof liveCapabilitiesSchema>;
+
+/** Something the person attached to a turn from the / or @ menu. */
+export const liveAttachmentSchema = z.object({
+  type: z.enum(["command", "skill", "agent", "file"]),
+  name: z.string().min(1).max(200),
+  path: z.string().max(1000).optional()
+});
+export type LiveAttachment = z.infer<typeof liveAttachmentSchema>;
+
+/** Per-turn settings; anything left out keeps the agent's current setting. */
+export const liveTurnOptionsSchema = z.object({
+  model: z.string().min(1).max(200).optional(),
+  effort: z.string().min(1).max(50).optional(),
+  speed: z.string().min(1).max(50).optional(),
+  attachments: z.array(liveAttachmentSchema).max(20).optional()
+});
+export type LiveTurnOptions = z.infer<typeof liveTurnOptionsSchema>;
+
 export const liveSessionSchema = z.object({
   id: idSchema,
   project_id: idSchema,
@@ -82,6 +134,7 @@ export const liveSessionSchema = z.object({
   accepts_agent_turns: z.boolean(),
   external_session_id: z.string().nullable(),
   current_turn_id: idSchema.nullable(),
+  capabilities: liveCapabilitiesSchema.nullable(),
   queued_turns: z.number().int().nonnegative(),
   last_seen_at: dateSchema,
   created_at: dateSchema,
@@ -94,6 +147,7 @@ export const liveTurnSchema = z.object({
   project_id: idSchema,
   live_session_id: idSchema,
   prompt: z.string(),
+  options: liveTurnOptionsSchema.nullable(),
   origin: liveTurnOriginSchema,
   parent_turn_id: idSchema.nullable(),
   depth: z.number().int().nonnegative(),
@@ -178,9 +232,10 @@ export type OpenLiveSessionRequest = z.input<
 
 export const updateLiveSessionAgentRequestSchema = z.object({
   external_session_id: z.string().trim().min(1).max(256).optional(),
-  accepts_agent_turns: z.boolean().optional()
+  accepts_agent_turns: z.boolean().optional(),
+  capabilities: liveCapabilitiesSchema.optional()
 });
-export type UpdateLiveSessionAgentRequest = z.infer<
+export type UpdateLiveSessionAgentRequest = z.input<
   typeof updateLiveSessionAgentRequestSchema
 >;
 
@@ -191,8 +246,11 @@ export type UpdateLiveSessionHumanRequest = z.infer<
   typeof updateLiveSessionHumanRequestSchema
 >;
 
-export const startLiveTurnRequestSchema = z.object({ prompt: promptSchema });
-export type StartLiveTurnRequest = z.infer<typeof startLiveTurnRequestSchema>;
+export const startLiveTurnRequestSchema = z.object({
+  prompt: promptSchema,
+  options: liveTurnOptionsSchema.optional()
+});
+export type StartLiveTurnRequest = z.input<typeof startLiveTurnRequestSchema>;
 
 export const liveCommandsQuerySchema = z.object({
   timeout_ms: z.coerce.number().int().min(0).max(30_000).default(25_000)

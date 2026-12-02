@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { basename } from "node:path";
+import { readdir } from "node:fs/promises";
+import { basename, join } from "node:path";
 import type { LiveHarness, LiveSession } from "@orchestrat/protocol";
 import { AgentApiClient } from "@orchestrat/sdk";
 import { clientForCheckout } from "../branches.js";
@@ -9,7 +10,7 @@ import { resolveInvocation } from "../resolve.js";
 import { ClaudeDriver } from "./claude-driver.js";
 import { CodexDriver } from "./codex-driver.js";
 import type { AgentDriver } from "./driver.js";
-import { LiveRunner } from "./runner.js";
+import { FILE_LIMIT, LiveRunner } from "./runner.js";
 import { ReadlineTerminal } from "./terminal.js";
 import {
   codexHookArgs,
@@ -190,6 +191,7 @@ export async function runLiveCommand(input: {
     driver,
     terminal,
     agentName,
+    files: () => repositoryFiles(cwd),
     heartbeat: () => client.heartbeat(session.id)
   });
   process.once("SIGTERM", () => runner.stop("Stopped."));
@@ -305,4 +307,53 @@ async function runNative(input: {
   await native.end();
   hooks.server.close();
   if (code) process.exitCode = code;
+}
+
+/** Tracked and untracked (not ignored) files, for @ mentions. */
+export function repositoryFiles(cwd: string): Promise<string[]> {
+  return new Promise((resolve) => {
+    const child = spawn(
+      "git",
+      ["ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+      { cwd, stdio: ["ignore", "pipe", "ignore"] }
+    );
+    let output = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+      if (output.length < 2_000_000) output += chunk.toString();
+    });
+    // Not a git checkout: walk the folder instead.
+    child.on("error", () => resolve(walkFiles(cwd)));
+    child.on("close", (code) =>
+      resolve(
+        code === 0
+          ? [...new Set(output.split("\0").filter(Boolean))]
+              .filter((file) => file.length <= 500)
+              .slice(0, FILE_LIMIT)
+          : walkFiles(cwd)
+      )
+    );
+  });
+}
+
+const SKIPPED = new Set(["node_modules", "dist", "build", "target", "vendor"]);
+
+/** Files under a folder, skipping hidden and dependency folders. */
+export async function walkFiles(root: string): Promise<string[]> {
+  const files: string[] = [];
+  const queue = [""];
+  while (queue.length && files.length < FILE_LIMIT) {
+    const folder = queue.shift()!;
+    const entries = await readdir(join(root, folder), {
+      withFileTypes: true
+    }).catch(() => []);
+    for (const entry of entries) {
+      if (entry.name.startsWith(".")) continue;
+      const path = folder ? `${folder}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (!SKIPPED.has(entry.name)) queue.push(path);
+      } else if (entry.isFile() && path.length <= 500) files.push(path);
+      if (files.length >= FILE_LIMIT) break;
+    }
+  }
+  return files;
 }

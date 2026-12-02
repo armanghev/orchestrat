@@ -13,12 +13,13 @@ import type {
 import { AgentApiError } from "@orchestrat/sdk";
 import { claudeArgs, ClaudeDriver } from "./live/claude-driver.js";
 import { CodexDriver } from "./live/codex-driver.js";
-import { codexConfigArgs, parseLiveArgs } from "./live/command.js";
-import type {
-  AgentDriver,
-  ApprovalRequest,
-  TurnHandlers,
-  TurnOutcome
+import { codexConfigArgs, parseLiveArgs, walkFiles } from "./live/command.js";
+import {
+  promptWithMentions,
+  type AgentDriver,
+  type ApprovalRequest,
+  type TurnHandlers,
+  type TurnOutcome
 } from "./live/driver.js";
 import { agentTurnPrompt, LiveRunner } from "./live/runner.js";
 import type { LiveTerminal } from "./live/terminal.js";
@@ -122,7 +123,7 @@ test("the Claude driver turns stream-json into events, approvals and an outcome"
     seen.push(message);
     if (
       message.type === "control_request" &&
-      message.request.subtype === "initialize"
+      ["initialize", "get_settings"].includes(message.request.subtype)
     )
       reply({
         type: "control_response",
@@ -218,7 +219,7 @@ test("the Claude driver reports an interrupted turn", async () => {
   const child = fakeProcess((message, reply) => {
     if (
       message.type === "control_request" &&
-      message.request.subtype === "initialize"
+      ["initialize", "get_settings"].includes(message.request.subtype)
     )
       reply({
         type: "control_response",
@@ -326,6 +327,207 @@ test("the Codex driver speaks app-server JSON-RPC and answers approvals", async 
   assert.equal(handlers.events[1]?.is_error, true);
 });
 
+test("outside git, @ mentions come from a walk that skips hidden and dependency folders", async () => {
+  const { mkdtemp, mkdir, writeFile } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const root = await mkdtemp(`${tmpdir()}/walk-`);
+  await mkdir(`${root}/src`);
+  await mkdir(`${root}/node_modules/x`, { recursive: true });
+  await mkdir(`${root}/.git`);
+  await writeFile(`${root}/README.md`, "");
+  await writeFile(`${root}/src/app.ts`, "");
+  await writeFile(`${root}/node_modules/x/index.js`, "");
+  await writeFile(`${root}/.git/HEAD`, "");
+  assert.deepEqual((await walkFiles(root)).sort(), ["README.md", "src/app.ts"]);
+});
+
+test("attachments become the mentions Claude Code reads", () => {
+  assert.equal(promptWithMentions("hi", undefined), "hi");
+  assert.equal(
+    promptWithMentions("check this", [
+      { type: "skill", name: "review" },
+      { type: "file", name: "src/app.ts" },
+      { type: "agent", name: "explorer" },
+      { type: "command", name: "simplify" }
+    ]),
+    "/review check this @src/app.ts @agent-explorer Also use /simplify."
+  );
+});
+
+test("the Claude driver reports its models and switches model and effort", async () => {
+  const controls: Json[] = [];
+  let content = "";
+  const child = fakeProcess((message, reply) => {
+    const answer = (response: Json) =>
+      reply({
+        type: "control_response",
+        response: {
+          subtype: "success",
+          request_id: message.request_id,
+          response
+        }
+      });
+    if (message.type === "control_request") {
+      controls.push(message.request);
+      if (message.request.subtype === "initialize")
+        return answer({
+          models: [
+            {
+              value: "default",
+              displayName: "Default",
+              supportedEffortLevels: ["low", "high", "xhigh"]
+            },
+            { value: "haiku", displayName: "Haiku" }
+          ],
+          commands: [{ name: "review", description: "Review a PR" }],
+          agents: [{ name: "explorer", description: "Explores" }]
+        });
+      if (message.request.subtype === "get_settings")
+        return answer({ applied: { model: "default", effort: "high" } });
+      return answer({});
+    }
+    if (message.type === "user") {
+      content = message.message.content;
+      reply({
+        type: "result",
+        subtype: "success",
+        result: "ok",
+        session_id: "s"
+      });
+    }
+  });
+  const driver = new ClaudeDriver({ cwd: "/tmp", env: {}, spawn: () => child });
+  await driver.start();
+  const capabilities = await driver.capabilities();
+  assert.equal(capabilities.model, "default");
+  assert.equal(capabilities.effort, "high");
+  assert.deepEqual(
+    capabilities.efforts.map((effort) => effort.label),
+    ["Low", "High", "Extra high"]
+  );
+  assert.deepEqual(
+    capabilities.commands.map((command) => [command.kind, command.name]),
+    [
+      ["command", "review"],
+      ["agent", "explorer"]
+    ]
+  );
+  const handlers = collect();
+  await driver.runTurn("go", handlers, {
+    model: "haiku",
+    effort: "low",
+    attachments: [{ type: "command", name: "review" }]
+  });
+  assert.deepEqual(controls.slice(2), [
+    { subtype: "set_model", model: "haiku" },
+    { subtype: "apply_flag_settings", settings: { effortLevel: "low" } }
+  ]);
+  assert.equal(content, "/review go");
+  assert.equal(handlers.events[0]?.text, "Using model Haiku, effort low");
+  assert.equal((await driver.capabilities()).model, "haiku");
+  // The same settings again change nothing.
+  await driver.runTurn("again", collect(), { model: "haiku", effort: "low" });
+  assert.equal(controls.length, 4);
+});
+
+test("the Codex driver lists models and skills and sends turn overrides", async () => {
+  let started: Json | undefined;
+  const child = fakeProcess((message, reply) => {
+    if (message.method === "initialize") reply({ id: message.id, result: {} });
+    if (message.method === "thread/start")
+      reply({
+        id: message.id,
+        result: {
+          thread: { id: "thread-1" },
+          model: "gpt-a",
+          reasoningEffort: null,
+          serviceTier: null
+        }
+      });
+    if (message.method === "model/list")
+      reply({
+        id: message.id,
+        result: {
+          data: [
+            {
+              id: "gpt-a",
+              displayName: "GPT A",
+              supportedReasoningEfforts: [
+                { reasoningEffort: "low", description: "Quick" },
+                { reasoningEffort: "high", description: "Deep" }
+              ],
+              defaultReasoningEffort: "low",
+              serviceTiers: [{ id: "priority", name: "Fast" }]
+            },
+            { id: "gpt-hidden", hidden: true }
+          ]
+        }
+      });
+    if (message.method === "skills/list")
+      reply({
+        id: message.id,
+        result: {
+          data: [
+            {
+              cwd: "/tmp",
+              skills: [
+                { name: "lint", description: "Lint", path: "/s/lint/SKILL.md" },
+                { name: "off", path: "/s/off/SKILL.md", enabled: false }
+              ]
+            }
+          ]
+        }
+      });
+    if (message.method === "turn/start") {
+      started = message.params;
+      reply({ id: message.id, result: { turn: { id: "t1" } } });
+      reply({
+        method: "turn/completed",
+        params: { turn: { id: "t1", status: "completed", error: null } }
+      });
+    }
+  });
+  const driver = new CodexDriver({ cwd: "/tmp", env: {}, spawn: () => child });
+  await driver.start();
+  const capabilities = await driver.capabilities();
+  assert.deepEqual(capabilities.models, [{ id: "gpt-a", label: "GPT A" }]);
+  assert.equal(capabilities.effort, "low");
+  assert.deepEqual(
+    capabilities.speeds.map((speed) => speed.id),
+    ["default", "priority"]
+  );
+  assert.equal(capabilities.speed, "default");
+  assert.deepEqual(capabilities.commands, [
+    {
+      name: "lint",
+      description: "Lint",
+      kind: "skill",
+      path: "/s/lint/SKILL.md"
+    }
+  ]);
+  await driver.runTurn("go", collect(), {
+    effort: "high",
+    speed: "priority",
+    attachments: [
+      { type: "skill", name: "lint", path: "/s/lint/SKILL.md" },
+      { type: "file", name: "src/app.ts" }
+    ]
+  });
+  assert.deepEqual(started, {
+    threadId: "thread-1",
+    input: [
+      { type: "text", text: "go", text_elements: [] },
+      { type: "skill", name: "lint", path: "/s/lint/SKILL.md" },
+      { type: "mention", name: "app.ts", path: "src/app.ts" }
+    ],
+    effort: "high",
+    serviceTier: "priority"
+  });
+  const after = await driver.capabilities();
+  assert.equal(after.effort, "high");
+  assert.equal(after.speed, "priority");
+});
+
 // ---------------------------------------------------------------- runner
 
 const liveSession = (overrides: Partial<LiveSession> = {}): LiveSession => ({
@@ -342,6 +544,7 @@ const liveSession = (overrides: Partial<LiveSession> = {}): LiveSession => ({
   accepts_agent_turns: false,
   external_session_id: null,
   current_turn_id: null,
+  capabilities: null,
   queued_turns: 0,
   last_seen_at: new Date().toISOString(),
   created_at: new Date().toISOString(),
@@ -353,6 +556,7 @@ const turn = (overrides: Partial<LiveTurn> = {}): LiveTurn => ({
   project_id: randomUUID(),
   live_session_id: randomUUID(),
   prompt: "hello",
+  options: null,
   origin: {
     type: "human",
     user_id: randomUUID(),
@@ -410,6 +614,7 @@ class FakeTerminal implements LiveTerminal {
 class FakeDriver implements AgentDriver {
   readonly harness = "claude-code" as const;
   prompts: string[] = [];
+  options: unknown[] = [];
   interrupted = 0;
   constructor(
     private readonly behaviour: (
@@ -420,11 +625,23 @@ class FakeDriver implements AgentDriver {
   start() {
     return Promise.resolve();
   }
+  capabilities() {
+    return Promise.resolve({
+      models: [{ id: "opus", label: "Opus" }],
+      model: "opus",
+      efforts: [],
+      effort: null,
+      speeds: [],
+      speed: null,
+      commands: []
+    });
+  }
   externalSessionId() {
     return "ext-1";
   }
-  runTurn(prompt: string, handlers: TurnHandlers) {
+  runTurn(prompt: string, handlers: TurnHandlers, options?: unknown) {
     this.prompts.push(prompt);
+    this.options.push(options);
     return this.behaviour(prompt, handlers);
   }
   interrupt() {
@@ -548,12 +765,18 @@ test("the runner records local turns with their activity and result", async () =
   terminal.end();
   assert.equal(await finished, "Bye.");
   const names = api.calls.map(([name]) => name);
-  assert.deepEqual(names.slice(0, 3), [
+  assert.deepEqual(names.filter((name) => name !== "update").slice(0, 3), [
     "startLocalTurn",
     "appendEvents",
     "finishTurn"
   ]);
-  assert.ok(names.includes("update"), "records the agent's own session id");
+  assert.ok(
+    api.calls.some(
+      ([name, input]) =>
+        name === "update" && (input as Json).external_session_id === "ext-1"
+    ),
+    "records the agent's own session id"
+  );
   assert.ok(names.includes("close"));
   assert.ok(terminal.lines.includes("text:hi there"));
 });
@@ -592,6 +815,37 @@ test("the runner runs dashboard and agent turns, labelling agent prompts", async
   api.push({ turns: [fromAgent] });
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(driver.prompts.length, 1);
+  runner.stop("done");
+  await finished;
+});
+
+test("the runner reports capabilities and hands turn options to the agent", async () => {
+  const session = liveSession();
+  const api = fakeApi(session);
+  const driver = new FakeDriver(async () => ({
+    status: "completed",
+    result: "done"
+  }));
+  const runner = new LiveRunner({
+    api: api as any,
+    liveSession: session,
+    driver,
+    terminal: new FakeTerminal(),
+    files: async () => ["README.md", "src/app.ts"]
+  });
+  const finished = runner.run();
+  await waitFor(() => api.calls.some(([name]) => name === "update"));
+  const reported = api.calls.find(([name]) => name === "update")![1] as Json;
+  assert.equal(reported.capabilities.model, "opus");
+  assert.deepEqual(reported.capabilities.files, ["README.md", "src/app.ts"]);
+  const options = { model: "opus", effort: "low" };
+  api.push({ turns: [turn({ status: "queued", options })] });
+  await waitFor(() => driver.prompts.length === 1);
+  assert.deepEqual(driver.options[0], options);
+  // A settings change is reported again so the pickers stay current.
+  await waitFor(
+    () => api.calls.filter(([name]) => name === "update").length >= 2
+  );
   runner.stop("done");
   await finished;
 });

@@ -1660,6 +1660,8 @@ export const liveSessions = pgTable(
     status: text("status").default("idle").notNull(),
     acceptsAgentTurns: boolean("accepts_agent_turns").default(false).notNull(),
     externalSessionId: text("external_session_id"),
+    /** What the agent supports (models, efforts, commands, files). */
+    capabilities: jsonb("capabilities").$type<Record<string, unknown>>(),
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
@@ -1683,7 +1685,10 @@ export const liveSessions = pgTable(
       "live_sessions_harness_valid",
       sql`${table.harness} in ('claude-code', 'codex')`
     ),
-    check("live_sessions_mode_valid", sql`${table.mode} in ('headless', 'tui')`),
+    check(
+      "live_sessions_mode_valid",
+      sql`${table.mode} in ('headless', 'tui')`
+    ),
     check(
       "live_sessions_status_valid",
       sql`${table.status} in ('idle', 'running', 'closed')`
@@ -1699,6 +1704,8 @@ export const agentTurns = pgTable(
     projectId: uuid("project_id").notNull(),
     liveSessionId: uuid("live_session_id").notNull(),
     prompt: text("prompt").notNull(),
+    /** Model, effort, speed and attachments picked for this turn. */
+    options: jsonb("options").$type<Record<string, unknown>>(),
     originType: text("origin_type").notNull(),
     originUserId: uuid("origin_user_id").references(() => users.id, {
       onDelete: "set null"
