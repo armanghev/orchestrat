@@ -101,7 +101,7 @@ test("parseLiveArgs reads the wrapper's own flags and passes the rest through", 
     true
   );
   assert.throws(() => parseLiveArgs(["claude", "--resume", "--evil"]));
-  assert.throws(() => parseLiveArgs(["cursor"]));
+  assert.throws(() => parseLiveArgs(["nope"]));
 });
 
 test("claude runs headless with stream-json and never bypasses permissions", () => {

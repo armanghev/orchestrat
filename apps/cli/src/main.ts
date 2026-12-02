@@ -37,6 +37,7 @@ import {
 } from "./stop-hooks.js";
 import { runWakerCommand } from "./waker.js";
 import { runLiveCommand } from "./live/command.js";
+import { liveHarnessByName } from "./live/registry.js";
 import { runLiveHook } from "./live/tui.js";
 import { runDocumentCommand } from "./documents.js";
 import {
@@ -379,14 +380,14 @@ export function parseInvocationArgs(argv: string[]): {
 
 function usage(): never {
   throw new Error(
-    "Usage: orchestrat setup [--server <url>] [--auto-continue [--rewake]] | claude|codex [--tui] [--accept-agent-turns] [--resume <id>] [-- <agent arguments>] | status | doctor | hook <integration> [--event <event>] | hook <claude-code|codex> --event Stop [--watch] | disconnect <integration|all> | mcp --integration <integration> [--cwd <project>] [--global] [--wait-budget-seconds <n>] | waker enable [--integration <integration>]... [--wake-on <handoff,direct_message,mention>] | waker <disable|status> | waker run [--once] [--dry-run] | document(s) <list|read|create|write|patch|history|upload|download> --integration <integration> | branch [current|list [--include-archived]|create <name>|select <name>|select --follow] --integration <integration>"
+    "Usage: orchestrat setup [--server <url>] [--auto-continue [--rewake]] | claude|codex|gemini|cursor|copilot|opencode|qwen|goose|kimi|amp [--tui] [--accept-agent-turns] [--resume <id>] [--as <integration>] [-- <agent arguments>] | acp -- <command> [args] | status | doctor | hook <integration> [--event <event>] | hook <claude-code|codex> --event Stop [--watch] | disconnect <integration|all> | mcp --integration <integration> [--cwd <project>] [--global] [--wait-budget-seconds <n>] | waker enable [--integration <integration>]... [--wake-on <handoff,direct_message,mention>] | waker <disable|status> | waker run [--once] [--dry-run] | document(s) <list|read|create|write|patch|history|upload|download> --integration <integration> | branch [current|list [--include-archived]|create <name>|select <name>|select --follow] --integration <integration>"
   );
 }
 
 export async function main(argv = process.argv.slice(2)): Promise<void> {
   // Live sessions take the agent's own arguments after `--`, so they are
   // dispatched before the shared parser.
-  if (argv[0] === "claude" || argv[0] === "codex") {
+  if (liveHarnessByName(argv[0])) {
     const home = process.env.HOME ?? process.cwd();
     await runLiveCommand({
       argv,

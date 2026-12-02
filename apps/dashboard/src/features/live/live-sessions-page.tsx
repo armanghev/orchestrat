@@ -18,7 +18,7 @@ import { UsageView } from "./live-usage";
 import { harnessLabel, sessionStatus } from "./live-labels";
 
 const DESCRIPTION =
-  "Coding agents started with orchestrat claude or orchestrat codex. Open one to chat with it, watch its work and answer its approvals.";
+  "Coding agents started through Orchestrat, such as orchestrat claude, codex or gemini. Open one to chat with it, watch its work and answer its approvals.";
 
 export function LiveSessionsPage({
   api,
@@ -64,8 +64,9 @@ export function LiveSessionsPage({
                 </EmptyMedia>
                 <EmptyTitle>No live sessions</EmptyTitle>
                 <EmptyDescription>
-                  Run <code>orchestrat claude</code> or{" "}
-                  <code>orchestrat codex</code> in a connected checkout. The
+                  Run <code>orchestrat claude</code>,{" "}
+                  <code>orchestrat codex</code> or another agent, like{" "}
+                  <code>orchestrat gemini</code>, in a connected checkout. The
                   session shows up here while it runs.
                 </EmptyDescription>
               </EmptyHeader>

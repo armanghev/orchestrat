@@ -4,8 +4,22 @@ import type {
   LiveTurnStatus
 } from "@orchestrat/protocol";
 
+const HARNESS_LABELS: Record<LiveSession["harness"], string> = {
+  "claude-code": "Claude Code",
+  codex: "Codex",
+  gemini: "Gemini CLI",
+  cursor: "Cursor",
+  copilot: "Copilot CLI",
+  opencode: "OpenCode",
+  qwen: "Qwen Code",
+  goose: "Goose",
+  kimi: "Kimi CLI",
+  amp: "Amp",
+  acp: "ACP agent"
+};
+
 export const harnessLabel = (harness: LiveSession["harness"]) =>
-  harness === "claude-code" ? "Claude Code" : "Codex";
+  HARNESS_LABELS[harness] ?? harness;
 
 export const modeLabel = (mode: LiveSession["mode"]) =>
   mode === "tui" ? "Native terminal" : "Orchestrat chat";

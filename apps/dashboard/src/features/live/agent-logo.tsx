@@ -1,12 +1,29 @@
 import type { LiveSession } from "@orchestrat/protocol";
+import { Bot } from "lucide-react";
 import { cn } from "@/lib/cn";
 
-const LOGOS: Record<LiveSession["harness"], string> = {
+const LOGOS: Record<Exclude<LiveSession["harness"], "acp">, string> = {
   "claude-code": "/logos/claudecode-color.svg",
-  codex: "/logos/codex-color.svg"
+  codex: "/logos/codex-color.svg",
+  gemini: "/logos/geminicli-color.svg",
+  cursor: "/logos/cursor.svg",
+  copilot: "/logos/githubcopilot.svg",
+  opencode: "/logos/opencode.svg",
+  qwen: "/logos/qwen-color.svg",
+  goose: "/logos/goose.svg",
+  kimi: "/logos/kimi-color.svg",
+  amp: "/logos/amp-color.svg"
 };
 
-/** The agent's own mark: Claude Code's or Codex's. */
+/** One-color marks drawn in black; flip them on dark backgrounds. */
+const MONO = new Set<LiveSession["harness"]>([
+  "cursor",
+  "copilot",
+  "opencode",
+  "goose"
+]);
+
+/** The agent's own mark. */
 export function AgentLogo({
   harness,
   className
@@ -14,6 +31,13 @@ export function AgentLogo({
   harness: LiveSession["harness"];
   className?: string;
 }) {
+  if (harness === "acp" || !(harness in LOGOS))
+    return (
+      <Bot
+        aria-hidden="true"
+        className={cn("size-5 shrink-0 text-muted-foreground", className)}
+      />
+    );
   return (
     <img
       src={LOGOS[harness]}
@@ -24,6 +48,7 @@ export function AgentLogo({
         "size-5 shrink-0 select-none",
         // Codex's mark is a white tile; give it an edge on light backgrounds.
         harness === "codex" && "rounded-[22%] ring-1 ring-border",
+        MONO.has(harness) && "dark:invert",
         className
       )}
     />

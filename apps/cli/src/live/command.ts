@@ -7,9 +7,22 @@ import { clientForCheckout } from "../branches.js";
 import { findProject, readConfig, resolveServerUrl } from "../config.js";
 import type { CredentialReader } from "../keychain.js";
 import { resolveInvocation } from "../resolve.js";
+import {
+  CONFIGURABLE_INTEGRATIONS,
+  isConfigurableIntegration,
+  type ConfigurableIntegration
+} from "../harnesses.js";
+import { AcpDriver } from "./acp-driver.js";
+import { AmpDriver } from "./amp-driver.js";
 import { ClaudeDriver } from "./claude-driver.js";
 import { CodexDriver } from "./codex-driver.js";
 import type { AgentDriver } from "./driver.js";
+import {
+  liveHarness,
+  liveHarnessByName,
+  LIVE_HARNESSES,
+  type LiveHarnessInfo
+} from "./registry.js";
 import { FILE_LIMIT, LiveRunner } from "./runner.js";
 import { ReadlineTerminal } from "./terminal.js";
 import {
@@ -27,22 +40,20 @@ export type LiveArgs = {
   tui: boolean;
   acceptAgentTurns: boolean;
   resume?: string;
+  /** The Orchestrat agent to act as, for agents setup doesn't configure. */
+  as?: ConfigurableIntegration;
   extraArgs: string[];
 };
 
 export const LIVE_USAGE =
-  "Usage: orchestrat <claude|codex> [--tui] [--accept-agent-turns] [--resume <id>] [-- <arguments for the agent>]";
+  `Usage: orchestrat <${LIVE_HARNESSES.map((item) => item.names[0]).join("|")}> [--tui] [--accept-agent-turns] [--resume <id>] [--as <${CONFIGURABLE_INTEGRATIONS.join("|")}>] [-- <arguments for the agent>]\n` +
+  "  orchestrat acp -- <command> [args]   runs any other Agent Client Protocol agent";
 
 const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/;
 
 export function parseLiveArgs(argv: string[]): LiveArgs {
   const [name, ...rest] = argv;
-  const harness: LiveHarness | undefined =
-    name === "claude" || name === "claude-code"
-      ? "claude-code"
-      : name === "codex"
-        ? "codex"
-        : undefined;
+  const harness = liveHarnessByName(name)?.id;
   if (!harness) throw new Error(LIVE_USAGE);
   const args: LiveArgs = {
     harness,
@@ -64,8 +75,26 @@ export function parseLiveArgs(argv: string[]): LiveArgs {
       if (!id || !SESSION_ID_PATTERN.test(id))
         throw new Error("--resume needs a session id");
       args.resume = id;
+    } else if (arg === "--as") {
+      const integration = rest[++index];
+      if (!integration || !isConfigurableIntegration(integration))
+        throw new Error(
+          `--as needs one of ${CONFIGURABLE_INTEGRATIONS.join(", ")}`
+        );
+      args.as = integration;
     } else throw new Error(`Unknown option ${arg}\n${LIVE_USAGE}`);
   }
+  const info = liveHarness(harness);
+  if (args.tui && !info.tui)
+    throw new Error(
+      `--tui works with ${LIVE_HARNESSES.filter((item) => item.tui)
+        .map((item) => item.names[0])
+        .join(" and ")}; ${info.label} runs headless.`
+    );
+  if (harness === "acp" && !args.extraArgs.length)
+    throw new Error(
+      "Name the agent to run: orchestrat acp -- <command> [args]"
+    );
   return args;
 }
 
@@ -85,11 +114,16 @@ export async function runLiveCommand(input: {
     env: process.env.ORCHESTRAT_API_URL,
     projectApiUrl: findProject(config, cwd)?.apiUrl
   });
+  const integration = credentialIntegration(
+    args,
+    Object.keys(findProject(config, cwd)?.integrations ?? {})
+  );
+  const info = liveHarness(args.harness);
   const resolved = await resolveInvocation({
     api,
     home: input.home,
     cwd,
-    integration: args.harness,
+    integration,
     read: readConfig,
     credentials: input.credentials
   });
@@ -102,8 +136,8 @@ export async function runLiveCommand(input: {
     .then(({ client }) => client)
     .catch(() => base);
   const { session } = await scoped.openSession({
-    runtime: args.harness === "claude-code" ? "claude" : "codex",
-    integration: args.harness
+    runtime: args.harness === "claude-code" ? "claude" : args.harness,
+    integration
   });
   const client = scoped.withSession(session.id);
   let live: LiveSession;
@@ -157,21 +191,13 @@ export async function runLiveCommand(input: {
     return;
   }
 
-  const driver: AgentDriver =
-    args.harness === "claude-code"
-      ? new ClaudeDriver({
-          cwd,
-          env,
-          resume: args.resume,
-          extraArgs: args.extraArgs
-        })
-      : new CodexDriver({
-          cwd,
-          env,
-          resume: args.resume,
-          extraArgs: args.extraArgs,
-          clientVersion: input.version
-        });
+  const driver = createDriver(info, {
+    cwd,
+    env,
+    resume: args.resume,
+    extraArgs: args.extraArgs,
+    version: input.version
+  });
   try {
     await driver.start();
   } catch (error) {
@@ -180,7 +206,7 @@ export async function runLiveCommand(input: {
     throw error;
   }
   write(
-    `Orchestrat live session: ${args.harness === "claude-code" ? "Claude Code" : "Codex"} in ${live.label}\n` +
+    `Orchestrat live session: ${info.label} in ${live.label}\n` +
       `Dashboard: ${dashboard}\n` +
       `Other agents ${live.accepts_agent_turns ? "can" : "can't"} send it turns (/agents on|off). /help for more.\n\n`
   );
@@ -201,8 +227,77 @@ export async function runLiveCommand(input: {
   write(`${reason}\n`);
   if (driver.externalSessionId())
     write(
-      `Resume with: orchestrat ${args.harness === "claude-code" ? "claude" : "codex"} --resume ${driver.externalSessionId()}\n`
+      `Resume with: orchestrat ${info.names[0]} --resume ${driver.externalSessionId()}${
+        args.harness === "acp" ? ` -- ${args.extraArgs.join(" ")}` : ""
+      }\n`
     );
+}
+
+/**
+ * The Orchestrat agent identity to use. Claude Code, Codex and Cursor have
+ * their own; other agents act as `--as`, or the first one set up here.
+ */
+export function credentialIntegration(
+  args: Pick<LiveArgs, "harness" | "as">,
+  configured: string[]
+): ConfigurableIntegration {
+  if (args.as) return args.as;
+  if (isConfigurableIntegration(args.harness)) {
+    if (
+      args.harness !== "cursor" ||
+      configured.includes(args.harness) ||
+      !configured.length
+    )
+      return args.harness;
+  }
+  const first = CONFIGURABLE_INTEGRATIONS.find((item) =>
+    configured.includes(item)
+  );
+  if (!first)
+    throw new Error(
+      "No Orchestrat agent is set up in this folder; run orchestrat setup first."
+    );
+  return first;
+}
+
+export function createDriver(
+  info: LiveHarnessInfo,
+  input: {
+    cwd: string;
+    env: NodeJS.ProcessEnv;
+    resume?: string;
+    extraArgs: string[];
+    version: string;
+  }
+): AgentDriver {
+  const common = {
+    cwd: input.cwd,
+    env: input.env,
+    resume: input.resume,
+    extraArgs: input.extraArgs
+  };
+  if (info.id === "claude-code") return new ClaudeDriver(common);
+  if (info.id === "codex")
+    return new CodexDriver({ ...common, clientVersion: input.version });
+  if (info.id === "amp") return new AmpDriver(common);
+  if (info.id === "acp") {
+    const [command, ...rest] = input.extraArgs;
+    return new AcpDriver({
+      ...common,
+      harness: "acp",
+      label: basename(command!),
+      launch: { binaries: [command!], args: [[]] },
+      extraArgs: rest,
+      clientVersion: input.version
+    });
+  }
+  return new AcpDriver({
+    ...common,
+    harness: info.id,
+    label: info.label,
+    launch: info.acp!,
+    clientVersion: input.version
+  });
 }
 
 /** The config flags among the user's Codex arguments, which can add hooks. */

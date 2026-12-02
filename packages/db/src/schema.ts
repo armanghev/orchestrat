@@ -1684,7 +1684,7 @@ export const liveSessions = pgTable(
     index("live_sessions_project_status_idx").on(table.projectId, table.status),
     check(
       "live_sessions_harness_valid",
-      sql`${table.harness} in ('claude-code', 'codex')`
+      sql`${table.harness} in ('claude-code', 'codex', 'gemini', 'cursor', 'copilot', 'opencode', 'qwen', 'goose', 'kimi', 'amp', 'acp')`
     ),
     check(
       "live_sessions_mode_valid",

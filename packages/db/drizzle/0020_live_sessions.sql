@@ -20,7 +20,7 @@ CREATE TABLE "live_sessions" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"closed_at" timestamp with time zone,
 	CONSTRAINT "live_sessions_project_id_id_unique" UNIQUE("project_id","id"),
-	CONSTRAINT "live_sessions_harness_valid" CHECK ("harness" in ('claude-code', 'codex')),
+	CONSTRAINT "live_sessions_harness_valid" CHECK ("harness" in ('claude-code', 'codex', 'gemini', 'cursor', 'copilot', 'opencode', 'qwen', 'goose', 'kimi', 'amp', 'acp')),
 	CONSTRAINT "live_sessions_mode_valid" CHECK ("mode" in ('headless', 'tui')),
 	CONSTRAINT "live_sessions_status_valid" CHECK ("status" in ('idle', 'running', 'closed')),
 	CONSTRAINT "live_sessions_label_not_blank" CHECK (btrim("label") <> '')

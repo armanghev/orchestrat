@@ -23,7 +23,20 @@ export const liveErrorCodeSchema = z.enum([
 export type LiveErrorCode = z.infer<typeof liveErrorCodeSchema>;
 
 /** Harnesses that can run as a live session. */
-export const liveHarnessSchema = z.enum(["claude-code", "codex"]);
+export const liveHarnessSchema = z.enum([
+  "claude-code",
+  "codex",
+  "gemini",
+  "cursor",
+  "copilot",
+  "opencode",
+  "qwen",
+  "goose",
+  "kimi",
+  "amp",
+  // Any other agent that speaks the Agent Client Protocol.
+  "acp"
+]);
 export type LiveHarness = z.infer<typeof liveHarnessSchema>;
 
 /**

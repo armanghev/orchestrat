@@ -1347,7 +1347,7 @@ export class ApiClient {
     );
   }
 
-  // Live sessions: agents launched with `orchestrat claude|codex`.
+  // Live sessions: agents launched with `orchestrat <agent>`.
   getLiveUsage(projectId: string, days: number): Promise<LiveUsageResponse> {
     return this.request(
       `/api/v1/projects/${encodeURIComponent(projectId)}/live-usage?days=${days}`,
