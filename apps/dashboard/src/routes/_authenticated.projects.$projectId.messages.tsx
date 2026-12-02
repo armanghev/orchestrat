@@ -46,7 +46,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { MarkdownContent } from "@/features/coordination/markdown-content";
 import { usePlatform } from "@/platform/provider";
-import { documentsQueryOptions } from "@/features/coordination/query-options";
+import {
+  agentPresenceQueryOptions,
+  documentsQueryOptions,
+  tasksQueryOptions
+} from "@/features/coordination/query-options";
+import { derivePresence } from "@/features/agents/presence";
 import { useBranch } from "@/features/branches/branch-context";
 import { OtherBranchNotice } from "@/features/branches/other-branch-notice";
 import { DashboardApiError } from "@/lib/api/client";
@@ -226,13 +231,17 @@ function removeStoredItem(key: string) {
   }
 }
 
+type AgentState = { online: boolean; task?: { id: string; key: string } };
+
 function ParticipantAvatar({
   participant,
-  size = "md"
+  size = "md",
+  online
 }: {
   participant: Pick<MessageCandidate, "name" | "type"> &
     Partial<Pick<MessageCandidate, "avatar_url">>;
   size?: "sm" | "md" | "lg";
+  online?: boolean;
 }) {
   const box = size === "sm" ? "size-7" : size === "lg" ? "size-9" : "size-8";
   if (participant.type === "agent")
@@ -240,11 +249,14 @@ function ParticipantAvatar({
       <span
         aria-hidden="true"
         className={cn(
-          "inline-flex shrink-0 items-center justify-center rounded-lg bg-secondary ring-1 ring-border",
+          "relative inline-flex shrink-0 items-center justify-center rounded-lg bg-secondary ring-1 ring-border",
           box
         )}
       >
         <Bot className={size === "lg" ? "size-[18px]" : "size-4"} />
+        {online ? (
+          <span className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full bg-success ring-2 ring-background" />
+        ) : null}
       </span>
     );
   return (
@@ -256,6 +268,35 @@ function ParticipantAvatar({
         {initials(participant.name)}
       </AvatarFallback>
     </Avatar>
+  );
+}
+
+/** "Agent · working on SF-4", "Agent · idle" or "Agent · offline". */
+function AgentContext({
+  state,
+  projectId
+}: {
+  state: AgentState | undefined;
+  projectId: string;
+}) {
+  return (
+    <span className="text-xs text-muted-foreground">
+      Agent ·{" "}
+      {state?.task ? (
+        <Link
+          to="/projects/$projectId/tasks"
+          params={{ projectId }}
+          search={{ task: state.task.id }}
+          className="underline-offset-4 hover:text-foreground hover:underline"
+        >
+          working on <span className="font-mono">{state.task.key}</span>
+        </Link>
+      ) : state?.online ? (
+        "idle"
+      ) : (
+        "offline"
+      )}
+    </span>
   );
 }
 
@@ -290,7 +331,12 @@ function MessagesRoute() {
   const { chat } = Route.useSearch();
   const { branchId } = useBranch();
   const [search, setSearch] = useState("");
-  const [detailsOpen, setDetailsOpen] = useState(false);
+  // Details (members and what each agent is doing) start docked on wide screens.
+  const [detailsOpen, setDetailsOpen] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      (window.matchMedia?.("(min-width: 1536px)")?.matches ?? false)
+  );
   const profile = useQuery({
     queryKey: ["profile"],
     queryFn: () => api.getProfile()
@@ -339,6 +385,22 @@ function MessagesWorkspace({
   // Only this branch's documents can be attached.
   const documentsQuery = useQuery(
     documentsQueryOptions(api, projectId, branchId)
+  );
+  const presenceQuery = useQuery(agentPresenceQueryOptions(api, projectId));
+  const tasksQuery = useQuery(tasksQueryOptions(api, projectId, branchId));
+  // What each agent is doing right now, shown beside its name.
+  const agentState = new Map<string, AgentState>(
+    (presenceQuery.data?.agents ?? []).map((item) => {
+      const online =
+        derivePresence(item.status, item.last_heartbeat_at) === "online";
+      const task =
+        online && item.current_task_id
+          ? tasksQuery.data?.tasks.find(
+              (task) => task.id === item.current_task_id
+            )
+          : undefined;
+      return [item.agent_id, { online, task }];
+    })
   );
   const chats = chatsQuery.data?.chats ?? [];
   const selectedChat = chats.find(({ id }) => id === selectedChatId);
@@ -1603,6 +1665,10 @@ function MessagesWorkspace({
                                 <ParticipantAvatar
                                   participant={author}
                                   size="lg"
+                                  online={
+                                    message.author.type === "agent" &&
+                                    agentState.get(message.author.id)?.online
+                                  }
                                 />
                               )}
                               <div className="min-w-0 max-w-3xl flex-1">
@@ -1619,9 +1685,12 @@ function MessagesWorkspace({
                                       {message.author.name}
                                     </span>
                                     {message.author.type === "agent" ? (
-                                      <span className="inline-flex h-[18px] items-center self-center rounded-full bg-secondary px-1.5 text-[11px] font-medium text-muted-foreground">
-                                        Agent
-                                      </span>
+                                      <AgentContext
+                                        state={agentState.get(
+                                          message.author.id
+                                        )}
+                                        projectId={projectId}
+                                      />
                                     ) : null}
                                     <time
                                       className="text-xs text-muted-foreground"
@@ -1637,16 +1706,28 @@ function MessagesWorkspace({
                                   content={message.body_markdown}
                                   empty=""
                                 />
-                                {message.mentions.length ? (
+                                {message.mentions.some(
+                                  (mention) =>
+                                    !message.body_markdown.includes(
+                                      `@${mention.name}`
+                                    )
+                                ) ? (
                                   <div className="mt-1.5 flex flex-wrap gap-1">
-                                    {message.mentions.map((mention) => (
-                                      <span
-                                        key={refKey(mention)}
-                                        className="rounded px-1 text-xs font-medium bg-highlight text-highlight-foreground"
-                                      >
-                                        @{mention.name}
-                                      </span>
-                                    ))}
+                                    {message.mentions
+                                      .filter(
+                                        (mention) =>
+                                          !message.body_markdown.includes(
+                                            `@${mention.name}`
+                                          )
+                                      )
+                                      .map((mention) => (
+                                        <span
+                                          key={refKey(mention)}
+                                          className="rounded px-1 text-xs font-medium bg-highlight text-highlight-foreground"
+                                        >
+                                          @{mention.name}
+                                        </span>
+                                      ))}
                                   </div>
                                 ) : null}
                                 {message.documents.length ? (
@@ -2001,16 +2082,26 @@ function MessagesWorkspace({
                           <ParticipantAvatar
                             participant={withAvatar(participant)}
                             size="sm"
+                            online={
+                              participant.type === "agent" &&
+                              agentState.get(participant.id)?.online
+                            }
                           />
                           <span className="flex min-w-0 flex-1 flex-col leading-tight">
                             <span className="truncate text-sm">
                               {participant.name}
                               {self ? " (you)" : ""}
                             </span>
-                            <span className="text-xs text-muted-foreground">
-                              {participant.type === "agent" ? "Agent" : "Human"}
-                              {creator ? " · Creator" : ""}
-                            </span>
+                            {participant.type === "agent" ? (
+                              <AgentContext
+                                state={agentState.get(participant.id)}
+                                projectId={projectId}
+                              />
+                            ) : (
+                              <span className="text-xs text-muted-foreground">
+                                Human{creator ? " · Creator" : ""}
+                              </span>
+                            )}
                           </span>
                           {canManageMembers && (!self || canLeave) ? (
                             <Button
