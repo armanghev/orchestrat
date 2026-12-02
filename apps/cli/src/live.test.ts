@@ -286,8 +286,9 @@ test("the Codex driver speaks app-server JSON-RPC and answers approvals", async 
           item: {
             type: "commandExecution",
             id: "c1",
-            aggregatedOutput: "ok",
-            exitCode: 0
+            status: "declined",
+            aggregatedOutput: null,
+            exitCode: null
           }
         }
       });
@@ -318,10 +319,11 @@ test("the Codex driver speaks app-server JSON-RPC and answers approvals", async 
     handlers.events.map((event) => [event.kind, event.summary ?? event.text]),
     [
       ["tool_call", "npm test"],
-      ["tool_result", "ok"],
+      ["tool_result", "Declined"],
       ["text", "Fixed."]
     ]
   );
+  assert.equal(handlers.events[1]?.is_error, true);
 });
 
 // ---------------------------------------------------------------- runner

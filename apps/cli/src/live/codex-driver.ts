@@ -365,18 +365,23 @@ export class CodexDriver implements AgentDriver {
           });
         return;
       }
-      case "commandExecution":
+      case "commandExecution": {
+        const declined = item.status === "declined";
         turn.handlers.onEvent({
           kind: "tool_result",
           tool: "shell",
           tool_call_id: id,
-          text: clip(String(item.aggregatedOutput ?? ""), TEXT_LIMIT),
+          text: declined
+            ? "Declined"
+            : clip(String(item.aggregatedOutput ?? ""), TEXT_LIMIT),
           is_error:
-            typeof item.exitCode === "number"
+            declined ||
+            (typeof item.exitCode === "number"
               ? item.exitCode !== 0
-              : item.status === "failed"
+              : item.status === "failed")
         });
         return;
+      }
       case "fileChange":
         turn.handlers.onEvent({
           kind: "tool_result",
