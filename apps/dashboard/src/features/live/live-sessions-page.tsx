@@ -42,7 +42,14 @@ export function LiveSessionsPage({
         onRetry={() => sessions.refetch()}
       />
     );
-  const items = sessions.data.live_sessions;
+  // Running sessions first; only the most recent ended ones.
+  const active = sessions.data.live_sessions.filter(
+    (session) => session.status !== "closed"
+  );
+  const ended = sessions.data.live_sessions
+    .filter((session) => session.status === "closed")
+    .slice(0, 6);
+  const items = [...active, ...ended];
   return (
     <section className="dashboard-page">
       <PageHeader title="Live" description={DESCRIPTION} />
