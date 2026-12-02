@@ -1,5 +1,6 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
 import { createServer, type Server } from "node:http";
 import type {
   LiveEventInput,
@@ -42,7 +43,7 @@ export function liveHookCommand(
 export function nativeArgs(
   harness: LiveHarness,
   command: string,
-  options: { resume?: string; extraArgs?: string[] }
+  options: { resume?: string; extraArgs?: string[]; trustArgs?: string[] }
 ) {
   if (harness === "claude-code") {
     const settings = {
@@ -65,17 +66,117 @@ export function nativeArgs(
       ...(options.extraArgs ?? [])
     ];
   }
-  // TODO-verify-against---help: Codex reads hooks from config, and -c takes
-  // TOML values, so each event becomes an inline array of tables.
-  const toml = (value: string) => JSON.stringify(value);
   return [
-    ...LIVE_HOOK_EVENTS.flatMap((event) => [
-      "-c",
-      `hooks.${event}=[{hooks=[{type="command",command=${toml(command)},timeout=30}]}]`
-    ]),
+    ...codexHookArgs(command),
+    ...(options.trustArgs ?? []),
     ...(options.resume ? ["resume", options.resume] : []),
     ...(options.extraArgs ?? [])
   ];
+}
+
+/**
+ * Codex reads hooks from config, and -c takes TOML values, so each event
+ * becomes an inline array of tables.
+ */
+export function codexHookArgs(command: string) {
+  const toml = (value: string) => JSON.stringify(value);
+  return LIVE_HOOK_EVENTS.flatMap((event) => [
+    "-c",
+    `hooks.${event}=[{hooks=[{type="command",command=${toml(command)},timeout=30}]}]`
+  ]);
+}
+
+type CodexHook = {
+  key: string;
+  command?: string;
+  source?: string;
+  currentHash: string;
+  trustStatus?: string;
+};
+
+/**
+ * Codex only runs hooks the user has trusted. Orchestrat trusts the hooks it
+ * adds for this run, and only those: it asks Codex for the hooks' keys and
+ * hashes and marks exactly those as trusted, never the repository's own.
+ */
+export function codexTrustArgs(hooks: CodexHook[], command: string) {
+  const ours = hooks.filter(
+    (hook) =>
+      hook.source === "sessionFlags" &&
+      hook.command === command &&
+      hook.trustStatus !== "trusted" &&
+      hook.trustStatus !== "managed"
+  );
+  if (!ours.length) return [];
+  const entries = ours.map(
+    (hook) =>
+      `${JSON.stringify(hook.key)}={trusted_hash=${JSON.stringify(hook.currentHash)}}`
+  );
+  return ["-c", `hooks.state={${entries.join(",")}}`];
+}
+
+/** Lists the hooks Codex would load with `args`, through `codex app-server`. */
+export async function listCodexHooks(
+  args: string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  binary = "codex",
+  timeoutMs = 15_000
+): Promise<CodexHook[]> {
+  const child = spawn(binary, [...args, "app-server"], {
+    cwd,
+    env,
+    stdio: ["pipe", "pipe", "ignore"]
+  });
+  try {
+    return await new Promise<CodexHook[]>((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error("codex hooks/list timed out")),
+        timeoutMs
+      );
+      let buffer = "";
+      const send = (message: Record<string, unknown>) =>
+        child.stdin.write(`${JSON.stringify(message)}\n`);
+      child.once("error", reject);
+      child.once("exit", () => reject(new Error("codex exited")));
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("data", (chunk: string) => {
+        buffer += chunk;
+        let index;
+        while ((index = buffer.indexOf("\n")) >= 0) {
+          const line = buffer.slice(0, index);
+          buffer = buffer.slice(index + 1);
+          let message: { id?: number; result?: unknown; error?: unknown };
+          try {
+            message = JSON.parse(line);
+          } catch {
+            continue;
+          }
+          if (message.id === 1) {
+            send({ method: "initialized" });
+            send({ id: 2, method: "hooks/list", params: { cwds: [cwd] } });
+          } else if (message.id === 2) {
+            clearTimeout(timer);
+            const data = (
+              message.result as { data?: { hooks?: CodexHook[] }[] } | undefined
+            )?.data;
+            if (!data) reject(new Error("codex hooks/list failed"));
+            else resolve(data.flatMap((entry) => entry.hooks ?? []));
+          }
+        }
+      });
+      send({
+        id: 1,
+        method: "initialize",
+        params: {
+          clientInfo: { name: "orchestrat", title: "Orchestrat", version: "0" },
+          capabilities: null
+        }
+      });
+    });
+  } finally {
+    child.kill();
+  }
 }
 
 type HookPayload = Record<string, unknown>;

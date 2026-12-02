@@ -12,6 +12,9 @@ import type { AgentDriver } from "./driver.js";
 import { LiveRunner } from "./runner.js";
 import { ReadlineTerminal } from "./terminal.js";
 import {
+  codexHookArgs,
+  codexTrustArgs,
+  listCodexHooks,
   liveHookCommand,
   nativeArgs,
   NativeSession,
@@ -200,6 +203,19 @@ export async function runLiveCommand(input: {
     );
 }
 
+/** The config flags among the user's Codex arguments, which can add hooks. */
+export function codexConfigArgs(argv: string[]) {
+  const flags = new Set(["-c", "--config", "-p", "--profile"]);
+  const kept: string[] = [];
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index]!;
+    if (flags.has(arg) && index + 1 < argv.length)
+      kept.push(arg, argv[++index]!);
+    else if (/^(--config|--profile)=/.test(arg)) kept.push(arg);
+  }
+  return kept;
+}
+
 async function runNative(input: {
   args: LiveArgs;
   cwd: string;
@@ -239,21 +255,35 @@ async function runNative(input: {
       "Messages sent from the dashboard are delivered when the agent finishes its current turn.\n\n"
   );
   const binary = args.harness === "claude-code" ? "claude" : "codex";
+  const command = liveHookCommand(args.harness);
+  const childEnv = {
+    ...input.env,
+    ORCHESTRAT_LIVE_HOOK_URL: hooks.url,
+    ORCHESTRAT_LIVE_HOOK_TOKEN: hooks.token
+  };
+  // Codex runs only trusted hooks, so trust the ones added for this run.
+  let trustArgs: string[] = [];
+  if (args.harness === "codex")
+    trustArgs = await listCodexHooks(
+      [...codexHookArgs(command), ...codexConfigArgs(args.extraArgs)],
+      input.cwd,
+      childEnv
+    )
+      .then((list) => codexTrustArgs(list, command))
+      .catch((error: Error) => {
+        write(
+          `Couldn't set up Codex hooks (${error.message}); the dashboard won't see this session's activity.\n`
+        );
+        return [];
+      });
   const child = spawn(
     binary,
-    nativeArgs(args.harness, liveHookCommand(args.harness), {
+    nativeArgs(args.harness, command, {
       resume: args.resume,
-      extraArgs: args.extraArgs
+      extraArgs: args.extraArgs,
+      trustArgs
     }),
-    {
-      cwd: input.cwd,
-      stdio: "inherit",
-      env: {
-        ...input.env,
-        ORCHESTRAT_LIVE_HOOK_URL: hooks.url,
-        ORCHESTRAT_LIVE_HOOK_TOKEN: hooks.token
-      }
-    }
+    { cwd: input.cwd, stdio: "inherit", env: childEnv }
   );
   // The agent owns the terminal; Ctrl-C goes to it, not to us.
   const ignore = () => undefined;

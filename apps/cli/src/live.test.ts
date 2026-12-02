@@ -13,7 +13,7 @@ import type {
 import { AgentApiError } from "@orchestrat/sdk";
 import { claudeArgs, ClaudeDriver } from "./live/claude-driver.js";
 import { CodexDriver } from "./live/codex-driver.js";
-import { parseLiveArgs } from "./live/command.js";
+import { codexConfigArgs, parseLiveArgs } from "./live/command.js";
 import type {
   AgentDriver,
   ApprovalRequest,
@@ -22,7 +22,12 @@ import type {
 } from "./live/driver.js";
 import { agentTurnPrompt, LiveRunner } from "./live/runner.js";
 import type { LiveTerminal } from "./live/terminal.js";
-import { nativeArgs, NativeSession, runLiveHook } from "./live/tui.js";
+import {
+  codexTrustArgs,
+  nativeArgs,
+  NativeSession,
+  runLiveHook
+} from "./live/tui.js";
 
 type Json = Record<string, any>;
 
@@ -695,6 +700,37 @@ test("native mode adds hooks for this run only", () => {
     codex.includes(
       'hooks.Stop=[{hooks=[{type="command",command="say \\"hi\\"",timeout=30}]}]'
     )
+  );
+});
+
+test("codex trusts only the hooks Orchestrat added for this run", () => {
+  const hook = (key: string, extra: Record<string, unknown> = {}) => ({
+    key,
+    command: "hook-cmd",
+    source: "sessionFlags",
+    currentHash: `sha256:${key.length}`,
+    trustStatus: "untrusted",
+    ...extra
+  });
+  const args = codexTrustArgs(
+    [
+      hook("/<session-flags>/config.toml:stop:0:0"),
+      hook("/repo/.codex/hooks.json:stop:0:0", { source: "project" }),
+      hook("/<session-flags>/config.toml:stop:1:0", { command: "other" }),
+      hook("/<session-flags>/config.toml:post_tool_use:0:0", {
+        trustStatus: "trusted"
+      })
+    ],
+    "hook-cmd"
+  );
+  assert.deepEqual(args, [
+    "-c",
+    'hooks.state={"/<session-flags>/config.toml:stop:0:0"={trusted_hash="sha256:37"}}'
+  ]);
+  assert.deepEqual(codexTrustArgs([], "hook-cmd"), []);
+  assert.deepEqual(
+    codexConfigArgs(["-c", "a=1", "--model", "x", "--profile=p", "prompt"]),
+    ["-c", "a=1", "--profile=p"]
   );
 });
 
