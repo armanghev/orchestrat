@@ -36,6 +36,8 @@ import {
   type StopOutput
 } from "./stop-hooks.js";
 import { runWakerCommand } from "./waker.js";
+import { runLiveCommand } from "./live/command.js";
+import { runLiveHook } from "./live/tui.js";
 import { runDocumentCommand } from "./documents.js";
 import {
   checkoutResolver,
@@ -377,11 +379,39 @@ export function parseInvocationArgs(argv: string[]): {
 
 function usage(): never {
   throw new Error(
-    "Usage: orchestrat setup [--server <url>] [--auto-continue [--rewake]] | status | doctor | hook <integration> [--event <event>] | hook <claude-code|codex> --event Stop [--watch] | disconnect <integration|all> | mcp --integration <integration> [--cwd <project>] [--global] [--wait-budget-seconds <n>] | waker enable [--integration <integration>]... [--wake-on <handoff,direct_message,mention>] | waker <disable|status> | waker run [--once] [--dry-run] | document(s) <list|read|create|write|patch|history|upload|download> --integration <integration> | branch [current|list [--include-archived]|create <name>|select <name>|select --follow] --integration <integration>"
+    "Usage: orchestrat setup [--server <url>] [--auto-continue [--rewake]] | claude|codex [--tui] [--accept-agent-turns] [--resume <id>] [-- <agent arguments>] | status | doctor | hook <integration> [--event <event>] | hook <claude-code|codex> --event Stop [--watch] | disconnect <integration|all> | mcp --integration <integration> [--cwd <project>] [--global] [--wait-budget-seconds <n>] | waker enable [--integration <integration>]... [--wake-on <handoff,direct_message,mention>] | waker <disable|status> | waker run [--once] [--dry-run] | document(s) <list|read|create|write|patch|history|upload|download> --integration <integration> | branch [current|list [--include-archived]|create <name>|select <name>|select --follow] --integration <integration>"
   );
 }
 
 export async function main(argv = process.argv.slice(2)): Promise<void> {
+  // Live sessions take the agent's own arguments after `--`, so they are
+  // dispatched before the shared parser.
+  if (argv[0] === "claude" || argv[0] === "codex") {
+    const home = process.env.HOME ?? process.cwd();
+    await runLiveCommand({
+      argv,
+      home,
+      credentials: platformCredentialStore({ home }),
+      version: packageVersion
+    });
+    return;
+  }
+  if (argv[0] === "live-hook") {
+    let payload: unknown;
+    try {
+      payload = await readBoundedStdin(
+        process.stdin,
+        1024 * 1024,
+        "Hook input exceeds 1 MiB"
+      );
+    } catch {
+      return;
+    }
+    const result = await runLiveHook(payload);
+    if (result.stderr) process.stderr.write(result.stderr);
+    process.exitCode = result.exitCode;
+    return;
+  }
   const {
     command,
     integration,
@@ -797,7 +827,9 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
       integration: publicResult.integration as ConfigurableIntegration,
       ...(waitBudgetSeconds === undefined ? {} : { waitBudgetSeconds }),
       // The session follows the checkout's branch.
-      resolveCheckoutBranch: checkoutResolver(invocationCwd, home)
+      resolveCheckoutBranch: checkoutResolver(invocationCwd, home),
+      // Set by `orchestrat claude|codex` for the agent it starts.
+      ...(liveSessionFromEnv() ? { liveSessionId: liveSessionFromEnv() } : {})
     });
     const shutdown = async () => {
       try {
@@ -848,6 +880,16 @@ async function runStopCommand(input: {
       why: "failed open"
     });
   }
+}
+
+function liveSessionFromEnv() {
+  const value = process.env.ORCHESTRAT_LIVE_SESSION_ID;
+  return value &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      value
+    )
+    ? value
+    : undefined;
 }
 
 const writeError = (text: string) => {

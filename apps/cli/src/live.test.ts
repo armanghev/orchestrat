@@ -1,0 +1,786 @@
+import assert from "node:assert/strict";
+import type { ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
+import { createInterface } from "node:readline";
+import { PassThrough } from "node:stream";
+import test from "node:test";
+import type {
+  LiveEventInput,
+  LiveSession,
+  LiveTurn
+} from "@orchestrat/protocol";
+import { AgentApiError } from "@orchestrat/sdk";
+import { claudeArgs, ClaudeDriver } from "./live/claude-driver.js";
+import { CodexDriver } from "./live/codex-driver.js";
+import { parseLiveArgs } from "./live/command.js";
+import type {
+  AgentDriver,
+  ApprovalRequest,
+  TurnHandlers,
+  TurnOutcome
+} from "./live/driver.js";
+import { agentTurnPrompt, LiveRunner } from "./live/runner.js";
+import type { LiveTerminal } from "./live/terminal.js";
+import { nativeArgs, NativeSession, runLiveHook } from "./live/tui.js";
+
+type Json = Record<string, any>;
+
+// A fake agent process: `script` sees each JSON line written to stdin and
+// writes JSON lines back.
+function fakeProcess(
+  script: (message: Json, reply: (out: Json) => void) => void
+) {
+  const child = new EventEmitter() as ChildProcess & EventEmitter;
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const stderr = new PassThrough();
+  Object.assign(child, {
+    stdin,
+    stdout,
+    stderr,
+    kill: () => {
+      child.emit("exit", null, "SIGTERM");
+      return true;
+    }
+  });
+  const reply = (out: Json) => stdout.write(`${JSON.stringify(out)}\n`);
+  createInterface({ input: stdin }).on("line", (line) =>
+    script(JSON.parse(line) as Json, reply)
+  );
+  stdin.on("finish", () => child.emit("exit", 0, null));
+  return child;
+}
+
+const collect = (
+  approve: "allow" | "deny" = "allow"
+): TurnHandlers & {
+  events: LiveEventInput[];
+  approvals: ApprovalRequest[];
+} => {
+  const events: LiveEventInput[] = [];
+  const approvals: ApprovalRequest[] = [];
+  return {
+    events,
+    approvals,
+    onEvent: (event) => events.push(event),
+    onApproval: async (request) => {
+      approvals.push(request);
+      return { decision: approve };
+    }
+  };
+};
+
+test("parseLiveArgs reads the wrapper's own flags and passes the rest through", () => {
+  assert.deepEqual(
+    parseLiveArgs([
+      "claude",
+      "--tui",
+      "--resume",
+      "abc-1",
+      "--",
+      "--model",
+      "x"
+    ]),
+    {
+      harness: "claude-code",
+      tui: true,
+      acceptAgentTurns: false,
+      resume: "abc-1",
+      extraArgs: ["--model", "x"]
+    }
+  );
+  assert.equal(
+    parseLiveArgs(["codex", "--accept-agent-turns"]).acceptAgentTurns,
+    true
+  );
+  assert.throws(() => parseLiveArgs(["claude", "--resume", "--evil"]));
+  assert.throws(() => parseLiveArgs(["cursor"]));
+});
+
+test("claude runs headless with stream-json and never bypasses permissions", () => {
+  const args = claudeArgs({ resume: "s1", extraArgs: [] });
+  assert.ok(args.includes("stream-json"));
+  assert.deepEqual(
+    args.slice(
+      args.indexOf("--permission-prompt-tool"),
+      args.indexOf("--permission-prompt-tool") + 2
+    ),
+    ["--permission-prompt-tool", "stdio"]
+  );
+  assert.ok(!args.some((arg) => /dangerously|bypass/i.test(arg)));
+});
+
+test("the Claude driver turns stream-json into events, approvals and an outcome", async () => {
+  const seen: Json[] = [];
+  const child = fakeProcess((message, reply) => {
+    seen.push(message);
+    if (
+      message.type === "control_request" &&
+      message.request.subtype === "initialize"
+    )
+      reply({
+        type: "control_response",
+        response: {
+          subtype: "success",
+          request_id: message.request_id,
+          response: {}
+        }
+      });
+    if (message.type === "user") {
+      reply({ type: "system", subtype: "init", session_id: "sess-1" });
+      reply({
+        type: "assistant",
+        session_id: "sess-1",
+        parent_tool_use_id: null,
+        message: {
+          content: [
+            { type: "text", text: "Running tests." },
+            {
+              type: "tool_use",
+              id: "t1",
+              name: "Bash",
+              input: { command: "pnpm test" }
+            }
+          ]
+        }
+      });
+      reply({
+        type: "control_request",
+        request_id: "perm-1",
+        request: {
+          subtype: "can_use_tool",
+          tool_name: "Bash",
+          input: { command: "pnpm test" },
+          tool_use_id: "t1"
+        }
+      });
+    }
+    if (
+      message.type === "control_response" &&
+      message.response.request_id === "perm-1"
+    ) {
+      reply({
+        type: "user",
+        parent_tool_use_id: null,
+        message: {
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "t1",
+              content: "1 failing",
+              is_error: true
+            }
+          ]
+        }
+      });
+      reply({
+        type: "result",
+        subtype: "success",
+        result: "One test fails.",
+        total_cost_usd: 0.01,
+        usage: { input_tokens: 3, output_tokens: 4 }
+      });
+    }
+  });
+  const driver = new ClaudeDriver({ cwd: "/tmp", env: {}, spawn: () => child });
+  await driver.start();
+  const handlers = collect();
+  const outcome = await driver.runTurn("run the tests", handlers);
+  assert.equal(outcome.status, "completed");
+  assert.equal(outcome.result, "One test fails.");
+  assert.equal(outcome.usage?.cost_usd, 0.01);
+  assert.equal(driver.externalSessionId(), "sess-1");
+  assert.deepEqual(
+    handlers.events.map((event) => [event.kind, event.tool ?? event.text]),
+    [
+      ["text", "Running tests."],
+      ["tool_call", "Bash"],
+      ["tool_result", "1 failing"]
+    ]
+  );
+  assert.deepEqual(handlers.approvals, [
+    { requestId: "t1", tool: "Bash", summary: "pnpm test" }
+  ]);
+  const answer = seen.find((message) => message.type === "control_response");
+  assert.equal(answer?.response.response.behavior, "allow");
+  assert.deepEqual(answer?.response.response.updatedInput, {
+    command: "pnpm test"
+  });
+});
+
+test("the Claude driver reports an interrupted turn", async () => {
+  const child = fakeProcess((message, reply) => {
+    if (
+      message.type === "control_request" &&
+      message.request.subtype === "initialize"
+    )
+      reply({
+        type: "control_response",
+        response: {
+          subtype: "success",
+          request_id: message.request_id,
+          response: {}
+        }
+      });
+    if (
+      message.type === "control_request" &&
+      message.request.subtype === "interrupt"
+    ) {
+      reply({
+        type: "control_response",
+        response: {
+          subtype: "success",
+          request_id: message.request_id,
+          response: {}
+        }
+      });
+      reply({ type: "result", subtype: "error_during_execution", usage: {} });
+    }
+  });
+  const driver = new ClaudeDriver({ cwd: "/tmp", env: {}, spawn: () => child });
+  await driver.start();
+  const running = driver.runTurn("long task", collect());
+  driver.interrupt();
+  assert.equal((await running).status, "interrupted");
+});
+
+test("the Codex driver speaks app-server JSON-RPC and answers approvals", async () => {
+  const responses: Json[] = [];
+  const child = fakeProcess((message, reply) => {
+    if (message.method === "initialize") reply({ id: message.id, result: {} });
+    if (message.method === "thread/start")
+      reply({ id: message.id, result: { thread: { id: "thread-1" } } });
+    if (message.method === "turn/start") {
+      assert.deepEqual(message.params.input, [
+        { type: "text", text: "fix it", text_elements: [] }
+      ]);
+      reply({
+        id: message.id,
+        result: { turn: { id: "turn-1", status: "inProgress" } }
+      });
+      reply({
+        method: "item/started",
+        params: {
+          turnId: "turn-1",
+          item: { type: "commandExecution", id: "c1", command: "npm test" }
+        }
+      });
+      reply({
+        id: 99,
+        method: "item/commandExecution/requestApproval",
+        params: { turnId: "turn-1", itemId: "c1", command: "npm test" }
+      });
+    }
+    if (message.id === 99) {
+      responses.push(message);
+      reply({
+        method: "item/completed",
+        params: {
+          turnId: "turn-1",
+          item: {
+            type: "commandExecution",
+            id: "c1",
+            aggregatedOutput: "ok",
+            exitCode: 0
+          }
+        }
+      });
+      reply({
+        method: "item/completed",
+        params: {
+          turnId: "turn-1",
+          item: { type: "agentMessage", id: "m1", text: "Fixed." }
+        }
+      });
+      reply({
+        method: "turn/completed",
+        params: {
+          threadId: "thread-1",
+          turn: { id: "turn-1", status: "completed", error: null }
+        }
+      });
+    }
+  });
+  const driver = new CodexDriver({ cwd: "/tmp", env: {}, spawn: () => child });
+  await driver.start();
+  assert.equal(driver.externalSessionId(), "thread-1");
+  const handlers = collect("deny");
+  const outcome = await driver.runTurn("fix it", handlers);
+  assert.deepEqual(outcome, { status: "completed", result: "Fixed." });
+  assert.deepEqual(responses[0]?.result, { decision: "decline" });
+  assert.deepEqual(
+    handlers.events.map((event) => [event.kind, event.summary ?? event.text]),
+    [
+      ["tool_call", "npm test"],
+      ["tool_result", "ok"],
+      ["text", "Fixed."]
+    ]
+  );
+});
+
+// ---------------------------------------------------------------- runner
+
+const liveSession = (overrides: Partial<LiveSession> = {}): LiveSession => ({
+  id: randomUUID(),
+  project_id: randomUUID(),
+  agent_id: randomUUID(),
+  agent_name: "claude-code",
+  agent_session_id: randomUUID(),
+  branch_id: randomUUID(),
+  harness: "claude-code",
+  mode: "headless",
+  label: "repo",
+  status: "idle",
+  accepts_agent_turns: false,
+  external_session_id: null,
+  current_turn_id: null,
+  queued_turns: 0,
+  last_seen_at: new Date().toISOString(),
+  created_at: new Date().toISOString(),
+  closed_at: null,
+  ...overrides
+});
+const turn = (overrides: Partial<LiveTurn> = {}): LiveTurn => ({
+  id: randomUUID(),
+  project_id: randomUUID(),
+  live_session_id: randomUUID(),
+  prompt: "hello",
+  origin: {
+    type: "human",
+    user_id: randomUUID(),
+    agent_id: null,
+    live_session_id: null
+  },
+  parent_turn_id: null,
+  depth: 0,
+  status: "running",
+  result: null,
+  error: null,
+  usage: null,
+  interrupt_requested: false,
+  created_at: new Date().toISOString(),
+  started_at: null,
+  completed_at: null,
+  ...overrides
+});
+
+class FakeTerminal implements LiveTerminal {
+  lines: string[] = [];
+  private line?: (line: string) => void;
+  private closeListener?: () => void;
+  print(text: string) {
+    this.lines.push(text);
+  }
+  heading(title: string) {
+    this.lines.push(`# ${title}`);
+  }
+  event(event: LiveEventInput) {
+    this.lines.push(`${event.kind}:${event.text ?? event.tool ?? ""}`);
+  }
+  approval(request: ApprovalRequest) {
+    this.lines.push(`? ${request.tool}`);
+  }
+  outcome(outcome: TurnOutcome) {
+    this.lines.push(`= ${outcome.status}`);
+  }
+  onLine(listener: (line: string) => void) {
+    this.line = listener;
+  }
+  onInterrupt() {}
+  onClose(listener: () => void) {
+    this.closeListener = listener;
+  }
+  close() {}
+  type(text: string) {
+    this.line?.(text);
+  }
+  end() {
+    this.closeListener?.();
+  }
+}
+
+class FakeDriver implements AgentDriver {
+  readonly harness = "claude-code" as const;
+  prompts: string[] = [];
+  interrupted = 0;
+  constructor(
+    private readonly behaviour: (
+      prompt: string,
+      handlers: TurnHandlers
+    ) => Promise<TurnOutcome>
+  ) {}
+  start() {
+    return Promise.resolve();
+  }
+  externalSessionId() {
+    return "ext-1";
+  }
+  runTurn(prompt: string, handlers: TurnHandlers) {
+    this.prompts.push(prompt);
+    return this.behaviour(prompt, handlers);
+  }
+  interrupt() {
+    this.interrupted += 1;
+  }
+  close() {
+    return Promise.resolve();
+  }
+  onExit() {}
+}
+
+const waitFor = async (check: () => boolean, ms = 2000) => {
+  const deadline = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error("timed out");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+};
+
+function fakeApi(session: LiveSession) {
+  const calls: [string, ...unknown[]][] = [];
+  const commandQueue: Json[] = [];
+  const known = new Map<string, LiveTurn>();
+  let release: (() => void) | undefined;
+  const api = {
+    calls,
+    remember(item: LiveTurn) {
+      known.set(item.id, item);
+    },
+    push(commands: Json) {
+      for (const item of (commands.turns ?? []) as LiveTurn[])
+        known.set(item.id, item);
+      commandQueue.push(commands);
+      release?.();
+    },
+    async commands(_id: string, _timeout: number, signal?: AbortSignal) {
+      if (!commandQueue.length)
+        await new Promise<void>((resolve) => {
+          release = resolve;
+          signal?.addEventListener("abort", () => resolve(), { once: true });
+        });
+      const next = commandQueue.shift();
+      return {
+        live_session: session,
+        turns: [],
+        approvals: [],
+        interrupts: [],
+        ...next
+      } as any;
+    },
+    async startLocalTurn(_id: string, prompt: string) {
+      calls.push(["startLocalTurn", prompt]);
+      return {
+        turn: turn({
+          prompt,
+          origin: {
+            type: "local",
+            user_id: null,
+            agent_id: null,
+            live_session_id: null
+          }
+        })
+      };
+    },
+    async beginTurn(id: string) {
+      calls.push(["beginTurn", id]);
+      return {
+        turn: { ...(known.get(id) ?? turn({ id })), status: "running" as const }
+      };
+    },
+    async appendEvents(id: string, input: { events: LiveEventInput[] }) {
+      calls.push(["appendEvents", id, input.events.map((event) => event.kind)]);
+      return { accepted: input.events.length, dropped: 0 };
+    },
+    async finishTurn(id: string, input: Json) {
+      calls.push(["finishTurn", id, input.status, input.result]);
+      return { turn: turn({ id }) };
+    },
+    async createApproval(_turnId: string, input: Json) {
+      calls.push(["createApproval", input.request_id]);
+      return {
+        approval: { id: "approval-1", request_id: input.request_id } as any
+      };
+    },
+    async resolveApproval(id: string, input: Json): Promise<any> {
+      calls.push(["resolveApproval", id, input.decision]);
+      throw new AgentApiError(409, "LIVE_APPROVAL_RESOLVED", "answered", {
+        status: "denied"
+      });
+    },
+    async update(_id: string, input: Json) {
+      calls.push(["update", input]);
+      return { live_session: { ...session, ...input } };
+    },
+    async close() {
+      calls.push(["close"]);
+      return { live_session: { ...session, status: "closed" as const } };
+    }
+  };
+  return api;
+}
+
+test("the runner records local turns with their activity and result", async () => {
+  const session = liveSession();
+  const api = fakeApi(session);
+  const terminal = new FakeTerminal();
+  const driver = new FakeDriver(async (_prompt, handlers) => {
+    handlers.onEvent({ kind: "text", text: "hi there" });
+    return { status: "completed", result: "hi there" };
+  });
+  const runner = new LiveRunner({
+    api: api as any,
+    liveSession: session,
+    driver,
+    terminal,
+    flushMs: 1
+  });
+  const finished = runner.run();
+  terminal.type("say hi");
+  await waitFor(() => api.calls.some(([name]) => name === "finishTurn"));
+  terminal.end();
+  assert.equal(await finished, "Bye.");
+  const names = api.calls.map(([name]) => name);
+  assert.deepEqual(names.slice(0, 3), [
+    "startLocalTurn",
+    "appendEvents",
+    "finishTurn"
+  ]);
+  assert.ok(names.includes("update"), "records the agent's own session id");
+  assert.ok(names.includes("close"));
+  assert.ok(terminal.lines.includes("text:hi there"));
+});
+
+test("the runner runs dashboard and agent turns, labelling agent prompts", async () => {
+  const session = liveSession();
+  const api = fakeApi(session);
+  const terminal = new FakeTerminal();
+  const driver = new FakeDriver(async () => ({
+    status: "completed",
+    result: "done"
+  }));
+  const runner = new LiveRunner({
+    api: api as any,
+    liveSession: session,
+    driver,
+    terminal,
+    agentName: async () => "codex"
+  });
+  const finished = runner.run();
+  const fromAgent = turn({
+    status: "queued",
+    prompt: "review the diff",
+    origin: {
+      type: "agent",
+      user_id: null,
+      agent_id: randomUUID(),
+      live_session_id: null
+    }
+  });
+  api.push({ turns: [fromAgent] });
+  await waitFor(() => driver.prompts.length === 1);
+  assert.match(driver.prompts[0]!, /comes from another agent, codex/);
+  assert.match(driver.prompts[0]!, /review the diff$/);
+  // The same queued turn seen again isn't run twice.
+  api.push({ turns: [fromAgent] });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(driver.prompts.length, 1);
+  runner.stop("done");
+  await finished;
+});
+
+test("a permission prompt answered in the dashboard first wins", async () => {
+  const session = liveSession();
+  const api = fakeApi(session);
+  const terminal = new FakeTerminal();
+  let decision: string | undefined;
+  const driver = new FakeDriver(async (_prompt, handlers) => {
+    decision = (
+      await handlers.onApproval({
+        requestId: "req-1",
+        tool: "Bash",
+        summary: "rm -rf build"
+      })
+    ).decision;
+    return { status: "completed", result: "" };
+  });
+  const runner = new LiveRunner({
+    api: api as any,
+    liveSession: session,
+    driver,
+    terminal
+  });
+  const finished = runner.run();
+  terminal.type("clean up");
+  await waitFor(() => api.calls.some(([name]) => name === "createApproval"));
+  // The terminal answers after the dashboard did: the dashboard's deny holds.
+  terminal.type("y");
+  await waitFor(() => decision !== undefined);
+  assert.equal(decision, "deny");
+  runner.stop("done");
+  await finished;
+});
+
+test("an interrupt from the dashboard reaches the running turn", async () => {
+  const session = liveSession();
+  const api = fakeApi(session);
+  const terminal = new FakeTerminal();
+  let finish!: () => void;
+  const driver = new FakeDriver(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve({ status: "interrupted", result: "" });
+      })
+  );
+  const runner = new LiveRunner({
+    api: api as any,
+    liveSession: session,
+    driver,
+    terminal
+  });
+  const finished = runner.run();
+  const queued = turn({ status: "queued" });
+  api.push({ turns: [queued] });
+  await waitFor(() => driver.prompts.length === 1);
+  api.push({ interrupts: [queued.id] });
+  await waitFor(() => driver.interrupted === 1);
+  finish();
+  await waitFor(() =>
+    api.calls.some(
+      ([name, , status]) => name === "finishTurn" && status === "interrupted"
+    )
+  );
+  runner.stop("done");
+  await finished;
+});
+
+test("agent turn prompts say where they come from", () => {
+  const prompt = agentTurnPrompt(
+    turn({
+      prompt: "do x",
+      origin: {
+        type: "agent",
+        user_id: null,
+        agent_id: randomUUID(),
+        live_session_id: "ls-1"
+      }
+    }),
+    "codex"
+  );
+  assert.match(
+    prompt,
+    /^\[Orchestrat: this turn comes from another agent, codex \(live session ls-1\)/
+  );
+});
+
+// ------------------------------------------------------------ native mode
+
+test("native mode adds hooks for this run only", () => {
+  const claude = nativeArgs("claude-code", "hook-cmd", {
+    resume: "s1",
+    extraArgs: ["--model", "x"]
+  });
+  assert.equal(claude[0], "--settings");
+  const settings = JSON.parse(claude[1]!);
+  assert.deepEqual(Object.keys(settings.hooks), [
+    "UserPromptSubmit",
+    "PostToolUse",
+    "Stop"
+  ]);
+  assert.equal(settings.hooks.Stop[0].hooks[0].command, "hook-cmd");
+  assert.deepEqual(claude.slice(2), ["--resume", "s1", "--model", "x"]);
+  const codex = nativeArgs("codex", 'say "hi"', {});
+  assert.equal(codex.filter((arg) => arg === "-c").length, 3);
+  assert.ok(
+    codex.includes(
+      'hooks.Stop=[{hooks=[{type="command",command="say \\"hi\\"",timeout=30}]}]'
+    )
+  );
+});
+
+test("native mode turns hooks into turns and delivers queued turns at Stop", async () => {
+  const session = liveSession();
+  const api = fakeApi(session);
+  const native = new NativeSession(api as any, session.id);
+  await native.handle("UserPromptSubmit", {
+    session_id: "ext",
+    prompt: "add a test"
+  });
+  await native.handle("PostToolUse", {
+    tool_name: "Edit",
+    tool_input: { file_path: "a.ts" },
+    tool_response: { success: true }
+  });
+  const queued = turn({ status: "queued", prompt: "also update the docs" });
+  api.remember(queued);
+  native.enqueue([queued]);
+  const reply = await native.handle("Stop", {
+    last_assistant_message: "Added it."
+  });
+  assert.match(reply.block ?? "", /also update the docs$/);
+  const next = await native.handle("Stop", {
+    last_assistant_message: "Docs updated."
+  });
+  assert.deepEqual(next, {});
+  const finished = api.calls.filter(([name]) => name === "finishTurn");
+  assert.deepEqual(
+    finished.map(([, id, status, result]) => [
+      id === queued.id,
+      status,
+      result
+    ]),
+    [
+      [false, "completed", "Added it."],
+      [true, "completed", "Docs updated."]
+    ]
+  );
+  assert.deepEqual(api.calls[0], ["update", { external_session_id: "ext" }]);
+});
+
+test("the live hook fails open and only blocks Stop", async () => {
+  const env = {
+    ORCHESTRAT_LIVE_HOOK_URL: "http://127.0.0.1:4000/hook",
+    ORCHESTRAT_LIVE_HOOK_TOKEN: "t"
+  };
+  const replying = (body: Json) =>
+    (async () => new Response(JSON.stringify(body))) as unknown as typeof fetch;
+  assert.deepEqual(
+    await runLiveHook(
+      { hook_event_name: "Stop" },
+      {},
+      replying({ block: "x" })
+    ),
+    { exitCode: 0 }
+  );
+  assert.deepEqual(
+    await runLiveHook(
+      { hook_event_name: "Stop" },
+      env,
+      replying({ block: "next turn" })
+    ),
+    { exitCode: 2, stderr: "next turn\n" }
+  );
+  assert.deepEqual(
+    await runLiveHook(
+      { hook_event_name: "UserPromptSubmit" },
+      env,
+      replying({ block: "x" })
+    ),
+    { exitCode: 0 }
+  );
+  const failing = (async () => {
+    throw new Error("down");
+  }) as unknown as typeof fetch;
+  assert.deepEqual(
+    await runLiveHook({ hook_event_name: "Stop" }, env, failing),
+    { exitCode: 0 }
+  );
+  assert.deepEqual(
+    await runLiveHook(
+      { hook_event_name: "Stop" },
+      { ...env, ORCHESTRAT_LIVE_HOOK_URL: "http://evil.example/hook" },
+      replying({ block: "x" })
+    ),
+    { exitCode: 0 }
+  );
+});
