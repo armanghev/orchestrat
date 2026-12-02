@@ -1,18 +1,20 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import {
   ArrowUp,
+  AtSign,
   ChevronDown,
   FileText,
   Slash,
   Sparkles,
+  Square,
   X
 } from "lucide-react";
 import type {
   LiveAttachment,
   LiveCapabilities,
-  LiveChoice,
   LiveSession,
+  LiveTurn,
   LiveTurnOptions
 } from "@orchestrat/protocol";
 import { Button } from "@/components/ui/button";
@@ -22,11 +24,13 @@ import {
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger
 } from "@/components/ui/dropdown-menu";
 import { Label } from "@/components/ui/label";
 import type { ApiClient } from "@/lib/api/client";
 import { cn } from "@/lib/cn";
+import { AgentLogo } from "./agent-logo";
 
 type Suggestion = {
   key: string;
@@ -111,49 +115,92 @@ const chipLabel = (attachment: LiveAttachment) =>
       ? `@${attachment.name}`
       : `/${attachment.name}`;
 
-function Picker({
-  label,
-  choices,
+function SettingsMenu({
+  session,
+  capabilities,
   value,
   onChange
 }: {
-  label: string;
-  choices: LiveChoice[];
-  value: string | null;
-  onChange: (value: string) => void;
+  session: LiveSession;
+  capabilities: LiveCapabilities;
+  value: (key: "model" | "effort" | "speed") => string | null;
+  onChange: (key: "model" | "effort" | "speed", value: string) => void;
 }) {
-  if (!choices.length) return null;
-  const current = choices.find((choice) => choice.id === value);
+  const sections = (
+    [
+      ["model", "Model", capabilities.models],
+      ["effort", "Effort", capabilities.efforts],
+      ["speed", "Speed", capabilities.speeds]
+    ] as const
+  ).filter(([, , choices]) => choices.length);
+  if (!sections.length) return null;
+  const label = (key: "model" | "effort" | "speed") => {
+    const id = value(key);
+    const choices =
+      key === "model"
+        ? capabilities.models
+        : key === "effort"
+          ? capabilities.efforts
+          : capabilities.speeds;
+    return choices.find((choice) => choice.id === id)?.label ?? id;
+  };
+  const model = label("model");
+  const extras = [
+    capabilities.efforts.length ? label("effort") : null,
+    capabilities.speeds.length && value("speed") !== "default"
+      ? label("speed")
+      : null
+  ].filter(Boolean);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
           type="button"
           variant="ghost"
-          size="xs"
-          aria-label={`${label}: ${current?.label ?? "default"}`}
-          className="max-w-44 gap-1 text-muted-foreground data-[state=open]:text-foreground"
+          size="sm"
+          aria-label={`Model: ${model ?? "default"}`}
+          className="h-8 max-w-64 gap-1.5 rounded-lg px-2 font-normal text-muted-foreground hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground"
         >
-          <span className="truncate">{current?.label ?? value ?? label}</span>
-          <ChevronDown className="size-3 opacity-60" />
+          <AgentLogo harness={session.harness} className="size-4" />
+          <span className="truncate">{model ?? "Model"}</span>
+          {extras.length ? (
+            <span className="truncate text-muted-foreground/70">
+              {extras.join(" · ")}
+            </span>
+          ) : null}
+          <ChevronDown className="size-3.5 opacity-60" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-72">
-        <DropdownMenuLabel>{label}</DropdownMenuLabel>
-        <DropdownMenuRadioGroup value={value ?? ""} onValueChange={onChange}>
-          {choices.map((choice) => (
-            <DropdownMenuRadioItem key={choice.id} value={choice.id}>
-              <span className="flex min-w-0 flex-col">
-                <span className="truncate">{choice.label}</span>
-                {choice.description ? (
-                  <span className="line-clamp-2 text-xs text-muted-foreground">
-                    {choice.description}
+      <DropdownMenuContent
+        align="end"
+        side="top"
+        className="max-h-[min(32rem,var(--radix-dropdown-menu-content-available-height))] w-72"
+      >
+        {sections.map(([key, title, choices], index) => (
+          <div key={key}>
+            {index ? <DropdownMenuSeparator /> : null}
+            <DropdownMenuLabel className="text-xs text-muted-foreground">
+              {title}
+            </DropdownMenuLabel>
+            <DropdownMenuRadioGroup
+              value={value(key) ?? ""}
+              onValueChange={(next) => onChange(key, next)}
+            >
+              {choices.map((choice) => (
+                <DropdownMenuRadioItem key={choice.id} value={choice.id}>
+                  <span className="flex min-w-0 flex-col">
+                    <span className="truncate">{choice.label}</span>
+                    {choice.description ? (
+                      <span className="line-clamp-2 text-xs text-muted-foreground">
+                        {choice.description}
+                      </span>
+                    ) : null}
                   </span>
-                ) : null}
-              </span>
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </div>
+        ))}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -163,12 +210,15 @@ export function Composer({
   api,
   projectId,
   session,
+  runningTurn,
   onSent,
   errorText
 }: {
   api: ApiClient;
   projectId: string;
   session: LiveSession;
+  /** The turn the agent is working on, which the stop button interrupts. */
+  runningTurn?: LiveTurn;
   onSent: () => unknown;
   errorText: (error: unknown) => string;
 }) {
@@ -181,6 +231,15 @@ export function Composer({
     Pick<LiveTurnOptions, "model" | "effort" | "speed">
   >({});
   const input = useRef<HTMLTextAreaElement>(null);
+  // Where the caret goes after a menu pick, applied right after that render.
+  const placeCaret = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    const position = placeCaret.current;
+    if (position === undefined) return;
+    placeCaret.current = undefined;
+    input.current?.focus();
+    input.current?.setSelectionRange(position, position);
+  });
   // In --tui mode the agent has its own screen; prompts go in as typed.
   const capabilities = session.mode === "tui" ? null : session.capabilities;
 
@@ -227,6 +286,30 @@ export function Composer({
     }
   });
 
+  const stop = useMutation({
+    mutationFn: (turnId: string) =>
+      api.interruptLiveTurn(projectId, session.id, turnId),
+    onSettled: () => void onSent()
+  });
+
+  /** Types a / or @ so its menu opens. */
+  const insertTrigger = (character: "/" | "@") => {
+    const element = input.current;
+    const at = element?.selectionStart ?? prompt.length;
+    const before = prompt.slice(0, at);
+    const lead =
+      character === "/" ? "" : before && !/\s$/.test(before) ? " " : "";
+    const next =
+      character === "/"
+        ? `/${prompt.replace(/^\//, "")}`
+        : `${before}${lead}@${prompt.slice(at)}`;
+    const position = character === "/" ? 1 : before.length + lead.length + 1;
+    setPrompt(next);
+    setCaret(position);
+    setDismissed(undefined);
+    placeCaret.current = position;
+  };
+
   const options = (): LiveTurnOptions | undefined => {
     if (!capabilities) return undefined;
     const chosen: LiveTurnOptions = {};
@@ -260,10 +343,7 @@ export function Composer({
     setAttachments((current) => [...current, item.attachment]);
     const position = before.length;
     setCaret(position);
-    requestAnimationFrame(() => {
-      input.current?.focus();
-      input.current?.setSelectionRange(position, position);
-    });
+    placeCaret.current = position;
   };
 
   const hint =
@@ -287,7 +367,7 @@ export function Composer({
         submit();
       }}
     >
-      <div className="relative rounded-2xl border bg-card shadow-sm transition-shadow focus-within:border-ring focus-within:shadow-md focus-within:ring-3 focus-within:ring-ring/20">
+      <div className="relative rounded-[1.25rem] border border-border/80 bg-card shadow-[0_0.25rem_1.25rem_rgb(0_0_0/0.06)] transition-[border-color,box-shadow] focus-within:border-foreground/20 focus-within:shadow-[0_0.25rem_1.5rem_rgb(0_0_0/0.09)]">
         {menuOpen ? (
           <ul
             role="listbox"
@@ -416,47 +496,68 @@ export function Composer({
             }
           }}
         />
-        <div className="flex items-center gap-1 px-2 pb-2">
+        <div className="flex items-center gap-1 px-2.5 pb-2.5">
           {capabilities ? (
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-0.5">
-              <Picker
-                label="Model"
-                choices={capabilities.models}
-                value={value("model")}
-                onChange={(model) =>
-                  setPicked((current) => ({ ...current, model }))
-                }
-              />
-              <Picker
-                label="Effort"
-                choices={capabilities.efforts}
-                value={value("effort")}
-                onChange={(effort) =>
-                  setPicked((current) => ({ ...current, effort }))
-                }
-              />
-              <Picker
-                label="Speed"
-                choices={capabilities.speeds}
-                value={value("speed")}
-                onChange={(speed) =>
-                  setPicked((current) => ({ ...current, speed }))
-                }
-              />
-            </div>
+            <>
+              {capabilities.commands.some((item) => item.kind !== "agent") ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Commands and skills"
+                  className="rounded-lg text-muted-foreground"
+                  onClick={() => insertTrigger("/")}
+                >
+                  <Slash />
+                </Button>
+              ) : null}
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Mention a file"
+                className="rounded-lg text-muted-foreground"
+                onClick={() => insertTrigger("@")}
+              >
+                <AtSign />
+              </Button>
+            </>
+          ) : null}
+          <div className="flex-1" />
+          {capabilities ? (
+            <SettingsMenu
+              session={session}
+              capabilities={capabilities}
+              value={value}
+              onChange={(key, next) =>
+                setPicked((current) => ({ ...current, [key]: next }))
+              }
+            />
+          ) : null}
+          {runningTurn && !canSend ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label="Stop"
+              disabled={runningTurn.interrupt_requested || stop.isPending}
+              onClick={() => stop.mutate(runningTurn.id)}
+              className="size-8 shrink-0 rounded-full text-foreground hover:bg-transparent hover:text-primary"
+            >
+              <Square className="size-4 fill-current" />
+            </Button>
           ) : (
-            <div className="flex-1" />
+            <Button
+              type="submit"
+              variant="ghost"
+              size="icon"
+              aria-label="Send"
+              disabled={!canSend}
+              className="size-8 shrink-0 rounded-full text-foreground hover:bg-transparent hover:text-primary disabled:text-muted-foreground/50"
+            >
+              <ArrowUp className="size-5" />
+            </Button>
           )}
-          <Button
-            type="submit"
-            variant="ghost"
-            size="icon"
-            aria-label="Send"
-            disabled={!canSend}
-            className="size-8 shrink-0 rounded-full text-foreground hover:bg-transparent hover:text-primary disabled:text-muted-foreground"
-          >
-            <ArrowUp className="size-5" />
-          </Button>
         </div>
       </div>
       {send.isError || hint ? (

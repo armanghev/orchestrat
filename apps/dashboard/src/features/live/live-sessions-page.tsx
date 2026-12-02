@@ -2,13 +2,6 @@ import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { SquareTerminal } from "lucide-react";
 import { PageHeader, PageState } from "@/components/dashboard/page";
-import { Badge } from "@/components/ui/badge";
-import {
-  Card,
-  CardDescription,
-  CardHeader,
-  CardTitle
-} from "@/components/ui/card";
 import {
   Empty,
   EmptyDescription,
@@ -17,8 +10,10 @@ import {
   EmptyTitle
 } from "@/components/ui/empty";
 import type { ApiClient } from "@/lib/api/client";
+import { cn } from "@/lib/cn";
+import { AgentLogo, StatusDot } from "./agent-logo";
 import { liveSessionsQueryOptions } from "./query-options";
-import { harnessLabel, modeLabel, sessionStatus } from "./live-labels";
+import { harnessLabel, sessionStatus } from "./live-labels";
 
 const DESCRIPTION =
   "Coding agents started with orchestrat claude or orchestrat codex. Open one to chat with it, watch its work and answer its approvals.";
@@ -51,7 +46,7 @@ export function LiveSessionsPage({
     .slice(0, 6);
   const items = [...active, ...ended];
   return (
-    <section className="dashboard-page">
+    <section className="mx-auto flex w-full max-w-3xl flex-col gap-6 p-4 sm:p-6 lg:p-8">
       <PageHeader title="Live" description={DESCRIPTION} />
       {items.length === 0 ? (
         <Empty className="border">
@@ -68,35 +63,41 @@ export function LiveSessionsPage({
           </EmptyHeader>
         </Empty>
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2">
+        <ul className="-mx-2 flex flex-col">
           {items.map((session) => {
             const status = sessionStatus(session);
             return (
-              <Link
-                key={session.id}
-                to="/projects/$projectId/live/$liveSessionId"
-                params={{ projectId, liveSessionId: session.id }}
-                className="rounded-xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-              >
-                <Card className="h-full transition-colors hover:bg-muted/40">
-                  <CardHeader>
-                    <CardTitle className="flex items-center gap-2">
+              <li key={session.id}>
+                <Link
+                  to="/projects/$projectId/live/$liveSessionId"
+                  params={{ projectId, liveSessionId: session.id }}
+                  className={cn(
+                    "flex items-center gap-3 rounded-xl px-2 py-3 outline-none transition-colors hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50",
+                    session.status === "closed" && "opacity-60"
+                  )}
+                >
+                  <AgentLogo harness={session.harness} className="size-8" />
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate text-sm font-medium">
                       {session.agent_name}
-                      <Badge variant={status.variant}>{status.label}</Badge>
-                    </CardTitle>
-                    <CardDescription>
-                      {harnessLabel(session.harness)} ·{" "}
-                      {modeLabel(session.mode)} · {session.label}
+                    </span>
+                    <span className="truncate text-xs text-muted-foreground">
+                      {harnessLabel(session.harness)} in {session.label}
+                      {session.mode === "tui" ? " · its own terminal" : ""}
                       {session.queued_turns
                         ? ` · ${session.queued_turns} queued`
                         : ""}
-                    </CardDescription>
-                  </CardHeader>
-                </Card>
-              </Link>
+                    </span>
+                  </span>
+                  <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+                    <StatusDot status={session.status} />
+                    {status.label}
+                  </span>
+                </Link>
+              </li>
             );
           })}
-        </div>
+        </ul>
       )}
     </section>
   );
