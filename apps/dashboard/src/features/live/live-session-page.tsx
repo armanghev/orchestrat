@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowLeft, Square } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ArrowUp, Square } from "lucide-react";
 import type {
   LiveApproval,
   LiveEvent,
@@ -14,7 +14,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import { MarkdownContent } from "@/features/coordination/markdown-content";
 import { agentsQueryOptions } from "@/features/coordination/query-options";
 import { DashboardApiError, type ApiClient } from "@/lib/api/client";
@@ -189,6 +188,14 @@ function Composer({
   onSent: () => unknown;
 }) {
   const [prompt, setPrompt] = useState("");
+  const input = useRef<HTMLTextAreaElement>(null);
+  // Grow with the text, up to the max height, like a chat box.
+  useEffect(() => {
+    const element = input.current;
+    if (!element) return;
+    element.style.height = "auto";
+    element.style.height = `${element.scrollHeight}px`;
+  }, [prompt]);
   const send = useMutation({
     mutationFn: (text: string) =>
       api.startLiveTurn(projectId, session.id, text),
@@ -208,43 +215,60 @@ function Composer({
         ? "The agent is busy. Your message runs after the turns ahead of it."
         : session.status === "offline"
           ? "The terminal isn’t responding. Your message waits until it reconnects."
-          : "Press ⌘ Enter to send.";
+          : "Enter to send, Shift + Enter for a new line";
+  const canSend = Boolean(prompt.trim()) && !send.isPending;
   return (
     <form
-      className="flex flex-col gap-2"
+      className="sticky bottom-0 z-10 -mx-1 bg-gradient-to-t from-background from-70% to-transparent px-1 pt-6 pb-4"
       onSubmit={(event) => {
         event.preventDefault();
         submit();
       }}
     >
-      <Label htmlFor="live-prompt" className="sr-only">
-        Message {session.agent_name}
-      </Label>
-      <Textarea
-        id="live-prompt"
-        value={prompt}
-        maxLength={32_000}
-        rows={3}
-        placeholder={`Message ${session.agent_name}…`}
-        onChange={(event) => setPrompt(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-            event.preventDefault();
-            submit();
-          }
-        }}
-      />
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-xs text-muted-foreground">
-          {send.isError ? (
-            <span className="text-destructive">{errorText(send.error)}</span>
-          ) : (
-            hint
-          )}
-        </p>
-        <Button type="submit" disabled={!prompt.trim() || send.isPending}>
-          {send.isPending ? "Sending…" : "Send"}
-        </Button>
+      <div className="rounded-2xl border bg-card shadow-sm transition-shadow focus-within:border-ring focus-within:shadow-md focus-within:ring-3 focus-within:ring-ring/20">
+        <Label htmlFor="live-prompt" className="sr-only">
+          Message {session.agent_name}
+        </Label>
+        <textarea
+          id="live-prompt"
+          data-slot="live-composer-input"
+          ref={input}
+          value={prompt}
+          maxLength={32_000}
+          rows={1}
+          placeholder={`Reply to ${session.agent_name}…`}
+          className="block max-h-60 min-h-12 w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-sm leading-6 outline-none placeholder:text-muted-foreground"
+          onChange={(event) => setPrompt(event.target.value)}
+          onKeyDown={(event) => {
+            // Enter sends; Shift+Enter adds a line. Not while composing (IME).
+            if (
+              event.key === "Enter" &&
+              !event.shiftKey &&
+              !event.nativeEvent.isComposing
+            ) {
+              event.preventDefault();
+              submit();
+            }
+          }}
+        />
+        <div className="flex items-center justify-between gap-3 px-3 pb-2.5">
+          <p className="min-w-0 truncate pl-1 text-xs text-muted-foreground">
+            {send.isError ? (
+              <span className="text-destructive">{errorText(send.error)}</span>
+            ) : (
+              hint
+            )}
+          </p>
+          <Button
+            type="submit"
+            size="icon"
+            aria-label="Send"
+            disabled={!canSend}
+            className="size-8 shrink-0 rounded-full"
+          >
+            <ArrowUp className="size-4" />
+          </Button>
+        </div>
       </div>
     </form>
   );

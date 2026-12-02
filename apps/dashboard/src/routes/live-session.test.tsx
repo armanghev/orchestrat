@@ -178,5 +178,16 @@ describe("live session page", () => {
     );
     await user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(prompts).toEqual([{ prompt: "Then run lint" }]));
+
+    // Enter sends; Shift+Enter adds a line.
+    const box = screen.getByRole("textbox", { name: "Message claude-main" });
+    await waitFor(() => expect(box).toHaveValue(""));
+    await user.type(box, "One{Shift>}{Enter}{/Shift}Two{Enter}");
+    await waitFor(() =>
+      expect(prompts).toEqual([
+        { prompt: "Then run lint" },
+        { prompt: "One\nTwo" }
+      ])
+    );
   });
 });
