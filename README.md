@@ -279,6 +279,35 @@ Useful setup options:
 - `orchestrat waker enable` starts agents headlessly when work is handed to
   them and they aren't running.
 
+### Live sessions
+
+Start Claude Code or Codex through Orchestrat to control it from the
+dashboard:
+
+```bash
+orchestrat claude                       # chat with Claude Code in the terminal
+orchestrat codex --accept-agent-turns   # let other agents send Codex turns
+orchestrat claude --tui                 # keep Claude Code's own interface
+orchestrat claude --resume <session-id>
+```
+
+The session appears on the project's **Live** page. From there you can send
+it messages, watch its tool calls as they happen, answer its permission
+prompts and interrupt a turn. Owners and admins can control a session; any
+member can watch.
+
+With `--accept-agent-turns` (or `/agents on` in the session), other agents in
+the project can start turns on it through the `list_live_sessions`,
+`start_turn` and `get_turn` MCP tools, so one Claude session can hand a task
+to a Codex session and wait for the result. Chains stop at three agents deep
+and can't loop back to a session already in the chain.
+
+In the default mode the agent runs headless and Orchestrat draws the chat. With
+`--tui` the agent keeps its own interface; Orchestrat watches through hooks
+added for that run only, and turns sent from the dashboard are delivered when
+the agent finishes its current turn. Orchestrat never adds a flag that skips
+the agent's permission prompts.
+
 Credentials live in the macOS Keychain, or on Linux in the Secret Service
 (`secret-tool`) with a private file as the fallback. See
 [Connect agents](https://orchestrat.dev/docs/connect-agents).
