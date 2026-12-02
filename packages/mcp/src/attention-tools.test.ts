@@ -78,8 +78,9 @@ test("registers the attention tools alongside the existing ones", async () => {
   for (const name of ["get_attention", "acknowledge_attention", "watch_task"])
     assert.ok(names.includes(name), name);
   // 29 bridge tools (no project picker), the three attention tools,
-  // wait_for_update, set_task_status and handoff, and the two branch tools.
-  assert.equal(names.length, 37);
+  // wait_for_update, set_task_status and handoff, the two branch tools and
+  // the three live-session tools.
+  assert.equal(names.length, 40);
   const watch = tools.find(
     (tool: { name: string }) => tool.name === "watch_task"
   );

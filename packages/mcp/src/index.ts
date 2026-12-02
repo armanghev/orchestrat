@@ -1,3 +1,4 @@
+import { registerLiveTools } from "./live-tools.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { AgentApiClient, AgentApiError } from "@orchestrat/sdk";
@@ -74,7 +75,9 @@ type Client = Pick<
   | "attention"
 > &
   // Absent on clients from before branches; the bridge then never switches.
-  Partial<Pick<AgentApiClient, "branches" | "withBranch" | "withSession">>;
+  Partial<
+    Pick<AgentApiClient, "branches" | "withBranch" | "withSession" | "live">
+  >;
 export type BridgeOptions = {
   client?: Client;
   projects?: { id: string; name: string; client: Client }[];
@@ -85,6 +88,8 @@ export type BridgeOptions = {
   waitBudgetSeconds?: number;
   /** Project-scoped CLI only: the branch the Git checkout is on. */
   resolveCheckoutBranch?: () => Promise<CheckoutBranch | null>;
+  /** Set inside `orchestrat claude|codex`: the live session this agent runs in. */
+  liveSessionId?: string;
 };
 type Claim = { task_id: string; [key: string]: unknown };
 
@@ -777,6 +782,12 @@ export class McpBridge {
         )
     );
     registerAttentionTools(this.attentionHost());
+    registerLiveTools({
+      server: this.server,
+      call: (operation, options) => this.call(operation, options),
+      client: () => this.activeClient(),
+      liveSessionId: this.options.liveSessionId
+    });
     registerBranchTools({
       server: this.server,
       call: (operation, options) => this.call(operation, options),
