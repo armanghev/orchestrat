@@ -1,4 +1,18 @@
 import {
+  liveApprovalResponseSchema,
+  liveSessionDetailResponseSchema,
+  liveSessionResponseSchema,
+  liveSessionsResponseSchema,
+  liveTurnEventsResponseSchema,
+  liveTurnResponseSchema,
+  type LiveApprovalResponse,
+  type LiveSessionDetailResponse,
+  type LiveSessionResponse,
+  type LiveSessionsResponse,
+  type LiveTurnEventsResponse,
+  type LiveTurnResponse
+} from "@orchestrat/protocol";
+import {
   apiErrorResponseSchema,
   organizationSchema,
   organizationMemberSchema,
@@ -1328,6 +1342,92 @@ export class ApiClient {
       { method: "POST", body: {} },
       cliAuthorizationPollResponseSchema
     );
+  }
+
+  // Live sessions: agents launched with `orchestrat claude|codex`.
+  listLiveSessions(projectId: string): Promise<LiveSessionsResponse> {
+    return this.request(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/live-sessions`,
+      { method: "GET" },
+      liveSessionsResponseSchema
+    );
+  }
+
+  getLiveSession(
+    projectId: string,
+    liveSessionId: string
+  ): Promise<LiveSessionDetailResponse> {
+    return this.request(
+      `${this.livePath(projectId, liveSessionId)}`,
+      { method: "GET" },
+      liveSessionDetailResponseSchema
+    );
+  }
+
+  updateLiveSession(
+    projectId: string,
+    liveSessionId: string,
+    input: { accepts_agent_turns: boolean }
+  ): Promise<LiveSessionResponse> {
+    return this.request(
+      this.livePath(projectId, liveSessionId),
+      { method: "PATCH", body: input },
+      liveSessionResponseSchema
+    );
+  }
+
+  startLiveTurn(
+    projectId: string,
+    liveSessionId: string,
+    prompt: string
+  ): Promise<LiveTurnResponse> {
+    return this.request(
+      `${this.livePath(projectId, liveSessionId)}/turns`,
+      { method: "POST", body: { prompt } },
+      liveTurnResponseSchema
+    );
+  }
+
+  listLiveTurnEvents(
+    projectId: string,
+    liveSessionId: string,
+    turnId: string,
+    after = 0
+  ): Promise<LiveTurnEventsResponse> {
+    return this.request(
+      `${this.livePath(projectId, liveSessionId)}/turns/${encodeURIComponent(turnId)}/events?after=${after}&limit=500`,
+      { method: "GET" },
+      liveTurnEventsResponseSchema
+    );
+  }
+
+  interruptLiveTurn(
+    projectId: string,
+    liveSessionId: string,
+    turnId: string
+  ): Promise<LiveTurnResponse> {
+    return this.request(
+      `${this.livePath(projectId, liveSessionId)}/turns/${encodeURIComponent(turnId)}/interrupt`,
+      { method: "POST" },
+      liveTurnResponseSchema
+    );
+  }
+
+  resolveLiveApproval(
+    projectId: string,
+    liveSessionId: string,
+    approvalId: string,
+    decision: "allow" | "deny"
+  ): Promise<LiveApprovalResponse> {
+    return this.request(
+      `${this.livePath(projectId, liveSessionId)}/approvals/${encodeURIComponent(approvalId)}`,
+      { method: "POST", body: { decision } },
+      liveApprovalResponseSchema
+    );
+  }
+
+  private livePath(projectId: string, liveSessionId: string) {
+    return `/api/v1/projects/${encodeURIComponent(projectId)}/live-sessions/${encodeURIComponent(liveSessionId)}`;
   }
 
   private async request<T>(
