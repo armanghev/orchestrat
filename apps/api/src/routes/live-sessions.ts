@@ -27,7 +27,9 @@ const callerLiveSession = (request: FastifyRequest) => {
   if (value === undefined) return undefined;
   if (
     typeof value !== "string" ||
-    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      value
+    )
   )
     throw new ApiError(
       400,
@@ -101,16 +103,18 @@ export async function agentLiveSessionRoutes(
       )
     )
   );
-  app.post("/live-sessions/:liveSessionId/local-turns", async (request, reply) =>
-    reply
-      .code(201)
-      .send(
-        await live.startLocalTurn(
-          request.agentPrincipal!,
-          ids(liveSessionParamsSchema, request).liveSessionId,
-          startLiveTurnRequestSchema.parse(request.body).prompt
+  app.post(
+    "/live-sessions/:liveSessionId/local-turns",
+    async (request, reply) =>
+      reply
+        .code(201)
+        .send(
+          await live.startLocalTurn(
+            request.agentPrincipal!,
+            ids(liveSessionParamsSchema, request).liveSessionId,
+            startLiveTurnRequestSchema.parse(request.body).prompt
+          )
         )
-      )
   );
   // Another agent asks this live session to take a turn.
   app.post("/live-sessions/:liveSessionId/turns", async (request, reply) =>
@@ -141,15 +145,12 @@ export async function agentLiveSessionRoutes(
       ids(liveTurnParamsSchema, request).turnId
     )
   );
-  app.post(
-    "/turns/:turnId/events",
-    { bodyLimit: 1024 * 1024 },
-    (request) =>
-      live.appendEvents(
-        request.agentPrincipal!,
-        ids(liveTurnParamsSchema, request).turnId,
-        appendLiveEventsRequestSchema.parse(request.body)
-      )
+  app.post("/turns/:turnId/events", { bodyLimit: 1024 * 1024 }, (request) =>
+    live.appendEvents(
+      request.agentPrincipal!,
+      ids(liveTurnParamsSchema, request).turnId,
+      appendLiveEventsRequestSchema.parse(request.body)
+    )
   );
   app.post("/turns/:turnId/finish", (request) =>
     live.finishTurn(
@@ -201,7 +202,8 @@ export async function humanLiveSessionRoutes(
       request.userId,
       project(request),
       ids(liveSessionParamsSchema, request).liveSessionId,
-      updateLiveSessionHumanRequestSchema.parse(request.body).accepts_agent_turns
+      updateLiveSessionHumanRequestSchema.parse(request.body)
+        .accepts_agent_turns
     )
   );
   app.post(

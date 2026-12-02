@@ -43,6 +43,7 @@ CREATE TABLE "agent_turns" (
 	"error" text,
 	"usage" jsonb,
 	"event_count" integer DEFAULT 0 NOT NULL,
+	"offered_at" timestamp with time zone,
 	"interrupt_requested_at" timestamp with time zone,
 	"interrupt_delivered_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,

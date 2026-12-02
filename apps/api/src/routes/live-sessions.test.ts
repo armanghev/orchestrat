@@ -126,14 +126,24 @@ test("a person drives a live session: turn, activity, approval, interrupt", asyn
     assert.equal(listed.json().live_sessions[0].agent_name, "claude-code");
 
     // Members can watch but only owners and admins can drive.
-    const denied = await asHuman("bob", "POST", `/live-sessions/${live.id}/turns`, {
-      prompt: "hi"
-    });
+    const denied = await asHuman(
+      "bob",
+      "POST",
+      `/live-sessions/${live.id}/turns`,
+      {
+        prompt: "hi"
+      }
+    );
     assert.equal(denied.statusCode, 403);
 
-    const queued = await asHuman("alice", "POST", `/live-sessions/${live.id}/turns`, {
-      prompt: "Run the tests"
-    });
+    const queued = await asHuman(
+      "alice",
+      "POST",
+      `/live-sessions/${live.id}/turns`,
+      {
+        prompt: "Run the tests"
+      }
+    );
     assert.equal(queued.statusCode, 201, queued.body);
     const turnId = queued.json().turn.id as string;
     assert.equal(queued.json().turn.origin.type, "human");
@@ -168,10 +178,12 @@ test("a person drives a live session: turn, activity, approval, interrupt", asyn
     );
     assert.equal(events.statusCode, 200, events.body);
     assert.deepEqual(
-      events.json().events.map((event: { seq: number; tool?: string }) => [
-        event.seq,
-        event.tool
-      ]),
+      events
+        .json()
+        .events.map((event: { seq: number; tool?: string }) => [
+          event.seq,
+          event.tool
+        ]),
       [[2, "Bash"]]
     );
 
@@ -195,9 +207,14 @@ test("a person drives a live session: turn, activity, approval, interrupt", asyn
     );
     assert.equal(allowed.json().approval.status, "allowed");
     // The terminal lost the race.
-    const late = await asAgent(claude, "POST", `/approvals/${approval.id}/resolve`, {
-      decision: "deny"
-    });
+    const late = await asAgent(
+      claude,
+      "POST",
+      `/approvals/${approval.id}/resolve`,
+      {
+        decision: "deny"
+      }
+    );
     assert.equal(late.statusCode, 409);
     assert.equal(late.json().error.code, "LIVE_APPROVAL_RESOLVED");
 
@@ -207,7 +224,11 @@ test("a person drives a live session: turn, activity, approval, interrupt", asyn
       `/live-sessions/${live.id}/turns/${turnId}/interrupt`
     );
     const delivered = (
-      await asAgent(claude, "GET", `/live-sessions/${live.id}/commands?timeout_ms=0`)
+      await asAgent(
+        claude,
+        "GET",
+        `/live-sessions/${live.id}/commands?timeout_ms=0`
+      )
     ).json();
     assert.deepEqual(delivered.interrupts, [turnId]);
     assert.deepEqual(
@@ -216,7 +237,11 @@ test("a person drives a live session: turn, activity, approval, interrupt", asyn
     );
     // Delivered once.
     const empty = (
-      await asAgent(claude, "GET", `/live-sessions/${live.id}/commands?timeout_ms=0`)
+      await asAgent(
+        claude,
+        "GET",
+        `/live-sessions/${live.id}/commands?timeout_ms=0`
+      )
     ).json();
     assert.deepEqual([empty.interrupts, empty.approvals], [[], []]);
 
@@ -226,17 +251,31 @@ test("a person drives a live session: turn, activity, approval, interrupt", asyn
     });
     assert.equal(finished.json().turn.status, "interrupted");
 
-    const local = await asAgent(claude, "POST", `/live-sessions/${live.id}/local-turns`, {
-      prompt: "typed in the terminal"
-    });
+    const local = await asAgent(
+      claude,
+      "POST",
+      `/live-sessions/${live.id}/local-turns`,
+      {
+        prompt: "typed in the terminal"
+      }
+    );
     assert.equal(local.json().turn.status, "running");
     assert.equal(local.json().turn.origin.type, "local");
 
-    const closed = await asAgent(claude, "POST", `/live-sessions/${live.id}/close`);
+    const closed = await asAgent(
+      claude,
+      "POST",
+      `/live-sessions/${live.id}/close`
+    );
     assert.equal(closed.json().live_session.status, "closed");
-    const afterClose = await asHuman("alice", "POST", `/live-sessions/${live.id}/turns`, {
-      prompt: "anyone there?"
-    });
+    const afterClose = await asHuman(
+      "alice",
+      "POST",
+      `/live-sessions/${live.id}/turns`,
+      {
+        prompt: "anyone there?"
+      }
+    );
     assert.equal(afterClose.json().error.code, "LIVE_SESSION_CLOSED");
   } finally {
     await app.close();
@@ -262,6 +301,15 @@ test("a waiting wrapper wakes when a turn is queued", async () => {
     const response = await poll;
     assert.equal(response.json().turns[0].prompt, "wake up");
     assert.ok(Date.now() - startedAt < 5000);
+    // A turn already handed over still waits its turn without ending polls.
+    const again = Date.now();
+    const second = await asAgent(
+      claude,
+      "GET",
+      `/live-sessions/${live.id}/commands?timeout_ms=400`
+    );
+    assert.ok(Date.now() - again >= 350, "the poll waited");
+    assert.equal(second.json().turns[0].prompt, "wake up");
   } finally {
     await app.close();
   }
@@ -296,9 +344,14 @@ test("agents start turns on each other only when allowed, without loops", async 
 
     // Claude, inside a running turn, asks Codex.
     const claudeTurn = (
-      await asAgent(claude, "POST", `/live-sessions/${claudeLive.id}/local-turns`, {
-        prompt: "get a review from codex"
-      })
+      await asAgent(
+        claude,
+        "POST",
+        `/live-sessions/${claudeLive.id}/local-turns`,
+        {
+          prompt: "get a review from codex"
+        }
+      )
     ).json().turn;
     const asked = await asAgent(
       claude,
@@ -336,7 +389,11 @@ test("agents start turns on each other only when allowed, without loops", async 
     assert.equal(borrowed.statusCode, 403);
 
     // The caller can wait for the result.
-    const waiting = asAgent(claude, "GET", `/turns/${codexTurn.id}?wait_ms=10000`);
+    const waiting = asAgent(
+      claude,
+      "GET",
+      `/turns/${codexTurn.id}?wait_ms=10000`
+    );
     setTimeout(() => {
       void asAgent(codex, "POST", `/turns/${codexTurn.id}/finish`, {
         status: "completed",

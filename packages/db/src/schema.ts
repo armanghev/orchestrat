@@ -1712,6 +1712,8 @@ export const agentTurns = pgTable(
     error: text("error"),
     usage: jsonb("usage").$type<Record<string, unknown>>(),
     eventCount: integer("event_count").default(0).notNull(),
+    /** When a commands poll first handed this queued turn to the wrapper. */
+    offeredAt: timestamp("offered_at", { withTimezone: true }),
     interruptRequestedAt: timestamp("interrupt_requested_at", {
       withTimezone: true
     }),

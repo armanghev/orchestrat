@@ -319,6 +319,7 @@ export class LiveSessionService {
           .where(eq(liveSessions.id, row.id));
         if (row.status === "closed")
           return {
+            fresh: 0,
             live_session: await this.sessionJson(tx, row),
             turns: [],
             approvals: [],
@@ -334,6 +335,19 @@ export class LiveSessionService {
             )
           )
           .orderBy(asc(agentTurns.createdAt));
+        // Queued turns are always listed, but only new ones end a long poll:
+        // a turn waiting behind a running one mustn't make the wrapper spin.
+        const fresh = turns.filter((turn) => !turn.offeredAt);
+        if (fresh.length)
+          await tx
+            .update(agentTurns)
+            .set({ offeredAt: now })
+            .where(
+              inArray(
+                agentTurns.id,
+                fresh.map((turn) => turn.id)
+              )
+            );
         const approvals = await tx
           .update(liveApprovals)
           .set({ deliveredAt: now })
@@ -358,6 +372,7 @@ export class LiveSessionService {
           )
           .returning({ id: agentTurns.id });
         return {
+          fresh: fresh.length,
           live_session: await this.sessionJson(tx, { ...row, lastSeenAt: now }),
           turns: turns.map(turnJson),
           approvals: approvals.map(approvalJson),
@@ -365,16 +380,17 @@ export class LiveSessionService {
         };
       });
       const remaining = deadline - this.clock();
+      const { fresh, ...response } = result;
       if (
-        result.turns.length ||
-        result.approvals.length ||
-        result.interrupts.length ||
-        result.live_session.status === "closed" ||
+        fresh ||
+        response.approvals.length ||
+        response.interrupts.length ||
+        response.live_session.status === "closed" ||
         remaining <= 0 ||
         signal.aborted ||
         this.hub.isClosing
       )
-        return result;
+        return response;
       await this.hub.sleep(
         liveSessionId,
         Math.min(remaining, recheckMs),
@@ -448,7 +464,10 @@ export class LiveSessionService {
           `The turn is ${turn.status}, not running.`
         );
       // Past the cap, events are dropped: this is a live view, not an archive.
-      const room = Math.max(0, liveTurnLimits.maxEventsPerTurn - turn.eventCount);
+      const room = Math.max(
+        0,
+        liveTurnLimits.maxEventsPerTurn - turn.eventCount
+      );
       const accepted = input.events.slice(0, room);
       if (accepted.length) {
         await tx.insert(agentTurnEvents).values(
@@ -773,7 +792,11 @@ export class LiveSessionService {
     return { live_sessions: await this.sessionsJson(this.db, rows) };
   }
 
-  async detailForHuman(userId: string, projectId: string, liveSessionId: string) {
+  async detailForHuman(
+    userId: string,
+    projectId: string,
+    liveSessionId: string
+  ) {
     await this.permissions.projectAccess(userId, projectId);
     const row = await this.projectSession(
       this.db,
@@ -824,7 +847,8 @@ export class LiveSessionService {
         )
       )
       .limit(1);
-    if (!turn) throw new ApiError(404, "LIVE_TURN_NOT_FOUND", "Turn not found.");
+    if (!turn)
+      throw new ApiError(404, "LIVE_TURN_NOT_FOUND", "Turn not found.");
     const rows = await this.db
       .select()
       .from(agentTurnEvents)
@@ -1191,7 +1215,8 @@ export class LiveSessionService {
         )
       )
       .for("update");
-    if (!turn) throw new ApiError(404, "LIVE_TURN_NOT_FOUND", "Turn not found.");
+    if (!turn)
+      throw new ApiError(404, "LIVE_TURN_NOT_FOUND", "Turn not found.");
     const session = await this.ownedSession(
       tx,
       principal,
