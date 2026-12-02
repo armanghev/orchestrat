@@ -67,6 +67,21 @@ const session: LiveSession = {
     ],
     files: ["README.md", "src/app.test.ts"]
   },
+  usage: {
+    limits: [
+      {
+        id: "five_hour",
+        label: "5-hour limit",
+        used_percent: 42,
+        resets_at: null,
+        status: "ok"
+      }
+    ],
+    context_tokens: 50_000,
+    context_window: 200_000,
+    plan: "Max",
+    updated_at: timestamp
+  },
   queued_turns: 0,
   last_seen_at: timestamp,
   created_at: timestamp,
@@ -186,6 +201,10 @@ describe("live session page", () => {
     expect(screen.getByText("Typed in the terminal")).toBeInTheDocument();
 
     const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Usage" }));
+    expect(await screen.findByText("5-hour limit")).toBeInTheDocument();
+    expect(screen.getByText("50k of 200k")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
     await user.click(await screen.findByRole("button", { name: "Allow" }));
     await waitFor(() => expect(decisions).toEqual([{ decision: "allow" }]));
     await waitFor(() =>
@@ -241,5 +260,61 @@ describe("live session page", () => {
         }
       })
     );
+  });
+
+  it("adds up usage by model and shows each agent's limits", async () => {
+    await renderDashboardRoute({
+      path: `/projects/${projectId}/live`,
+      auth: new Auth({ status: "signedIn", identityKey: "user" }),
+      platform: platform(),
+      handlers: [
+        http.get(`${apiUrl}/projects/:projectId/live-sessions`, () =>
+          HttpResponse.json({ live_sessions: [session] })
+        ),
+        http.get(`${apiUrl}/projects/:projectId/live-usage`, () =>
+          HttpResponse.json({
+            since: "2026-11-01T00:00:00.000Z",
+            totals: {
+              turns: 3,
+              input_tokens: 1000,
+              output_tokens: 500,
+              cache_read_input_tokens: 10_000,
+              cache_creation_input_tokens: 0,
+              cost_usd: 1.25
+            },
+            days: [],
+            models: [
+              {
+                model: "claude-opus",
+                harness: "claude-code",
+                turns: 3,
+                input_tokens: 1000,
+                output_tokens: 500,
+                cache_read_input_tokens: 10_000,
+                cache_creation_input_tokens: 0,
+                cost_usd: 1.25
+              }
+            ],
+            agents: [],
+            limits: [
+              {
+                live_session_id: liveId,
+                agent_id: agentId,
+                agent_name: "claude-main",
+                harness: "claude-code",
+                usage: session.usage
+              }
+            ]
+          })
+        ),
+        ...handlers
+      ]
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("tab", { name: "Usage" }));
+    expect((await screen.findAllByText("$1.25")).length).toBe(2);
+    expect(screen.getAllByText("12k").length).toBeGreaterThan(0);
+    expect(screen.getByText("claude-opus")).toBeInTheDocument();
+    expect(screen.getByText("5-hour limit")).toBeInTheDocument();
   });
 });

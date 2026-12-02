@@ -14,6 +14,7 @@ CREATE TABLE "live_sessions" (
 	"accepts_agent_turns" boolean DEFAULT false NOT NULL,
 	"external_session_id" text,
 	"capabilities" jsonb,
+	"usage" jsonb,
 	"last_seen_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
@@ -61,6 +62,7 @@ ALTER TABLE "agent_turns" ADD CONSTRAINT "agent_turns_origin_agent_project_fk" F
 ALTER TABLE "agent_turns" ADD CONSTRAINT "agent_turns_origin_user_id_users_id_fk" FOREIGN KEY ("origin_user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "agent_turns_session_status_created_idx" ON "agent_turns" USING btree ("live_session_id","status","created_at");--> statement-breakpoint
 CREATE INDEX "agent_turns_origin_agent_created_idx" ON "agent_turns" USING btree ("origin_agent_id","created_at");--> statement-breakpoint
+CREATE INDEX "agent_turns_project_completed_idx" ON "agent_turns" USING btree ("project_id","completed_at");--> statement-breakpoint
 CREATE TABLE "agent_turn_events" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"project_id" uuid NOT NULL,

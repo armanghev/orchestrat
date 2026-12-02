@@ -2,7 +2,8 @@ import type {
   LiveCapabilities,
   LiveEventInput,
   LiveHarness,
-  LiveTurnOptions
+  LiveTurnOptions,
+  LiveUsageSnapshot
 } from "@orchestrat/protocol";
 
 export type ApprovalRequest = {
@@ -45,11 +46,16 @@ export interface AgentDriver {
   ): Promise<TurnOutcome>;
   /** The models, efforts, speeds and commands the agent offers right now. */
   capabilities(): Promise<DriverCapabilities>;
+  /** The latest limits and context use the agent reported, if any. */
+  usage(): DriverUsage | undefined;
   interrupt(): void;
   close(): Promise<void>;
   /** Fires once if the process ends on its own. */
   onExit(listener: (reason: string) => void): void;
 }
+
+/** A usage snapshot; the server stamps when it arrived. */
+export type DriverUsage = Omit<LiveUsageSnapshot, "updated_at">;
 
 /** Capabilities minus the file list, which the runner adds. */
 export type DriverCapabilities = Omit<LiveCapabilities, "files">;
@@ -133,4 +139,40 @@ export function promptWithMentions(
     .filter(Boolean)
     .join(" ")
     .trim();
+}
+
+/** "five_hour" → "5-hour limit", a window in minutes → its name. */
+export function limitLabel(id: string, minutes?: number | null) {
+  const known: Record<string, string> = {
+    five_hour: "5-hour limit",
+    seven_day: "Weekly limit",
+    seven_day_opus: "Weekly Opus limit",
+    seven_day_sonnet: "Weekly Sonnet limit",
+    overage: "Extra usage"
+  };
+  if (known[id]) return known[id];
+  if (minutes) {
+    if (minutes % 10080 === 0)
+      return minutes === 10080
+        ? "Weekly limit"
+        : `${minutes / 10080}-week limit`;
+    if (minutes % 1440 === 0) return `${minutes / 1440}-day limit`;
+    if (minutes % 60 === 0) return `${minutes / 60}-hour limit`;
+    return `${minutes}-minute limit`;
+  }
+  const words = id.replace(/[_-]+/g, " ").trim();
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : "Limit";
+}
+
+/** A Unix time in seconds (or milliseconds) as an ISO date. */
+export function unixDate(value: unknown) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0)
+    return null;
+  return new Date(value < 1e12 ? value * 1000 : value).toISOString();
+}
+
+/** Clamps a percentage to 0..100, or null. */
+export function percent(value: unknown) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  return Math.min(100, Math.max(0, Math.round(value * 10) / 10));
 }

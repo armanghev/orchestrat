@@ -22,6 +22,10 @@ import {
   type LiveTurn,
   type LiveTurnOptions,
   type LiveTurnStatus,
+  type LiveTurnUsage,
+  type LiveUsageResponse,
+  type LiveUsageSnapshot,
+  type LiveUsageTotals,
   type OpenLiveSessionRequest,
   type ResolveLiveApprovalRequest,
   type UpdateLiveSessionAgentRequest
@@ -234,6 +238,14 @@ export class LiveSessionService {
           ...(input.capabilities === undefined
             ? {}
             : { capabilities: input.capabilities }),
+          ...(input.usage === undefined
+            ? {}
+            : {
+                usage: {
+                  ...input.usage,
+                  updated_at: new Date(this.clock()).toISOString()
+                }
+              }),
           lastSeenAt: new Date(this.clock()),
           updatedAt: new Date(this.clock())
         })
@@ -792,6 +804,161 @@ export class LiveSessionService {
 
   // ------------------------------------------------------------- dashboard
 
+  /** Tokens, costs and models across the project's live turns. */
+  async usageForHuman(
+    userId: string,
+    projectId: string,
+    days: number
+  ): Promise<LiveUsageResponse> {
+    await this.permissions.projectAccess(userId, projectId);
+    const since = new Date(this.clock() - days * 24 * 60 * 60 * 1000);
+    const turns = await this.db
+      .select({
+        usage: agentTurns.usage,
+        completedAt: agentTurns.completedAt,
+        harness: liveSessions.harness,
+        agentId: liveSessions.agentId
+      })
+      .from(agentTurns)
+      .innerJoin(liveSessions, eq(liveSessions.id, agentTurns.liveSessionId))
+      .where(
+        and(
+          eq(agentTurns.projectId, projectId),
+          isNotNull(agentTurns.completedAt),
+          gt(agentTurns.completedAt, since)
+        )
+      )
+      .orderBy(desc(agentTurns.completedAt))
+      .limit(20_000);
+    const sessions = await this.db
+      .select()
+      .from(liveSessions)
+      .where(
+        and(
+          eq(liveSessions.projectId, projectId),
+          isNotNull(liveSessions.usage)
+        )
+      )
+      .orderBy(desc(liveSessions.updatedAt))
+      .limit(50);
+    const agentIds = [
+      ...new Set([
+        ...turns.map((turn) => turn.agentId),
+        ...sessions.map((row) => row.agentId)
+      ])
+    ];
+    const names = new Map(
+      agentIds.length
+        ? (
+            await this.db
+              .select({ id: agents.id, name: agents.name })
+              .from(agents)
+              .where(inArray(agents.id, agentIds))
+          ).map((row) => [row.id, row.name])
+        : []
+    );
+
+    const empty = (): LiveUsageTotals => ({
+      turns: 0,
+      input_tokens: 0,
+      output_tokens: 0,
+      cache_read_input_tokens: 0,
+      cache_creation_input_tokens: 0,
+      cost_usd: null
+    });
+    const add = (
+      into: LiveUsageTotals,
+      part: NonNullable<LiveTurnUsage["models"]>[string],
+      turns: number
+    ) => {
+      const count = (value: unknown) =>
+        typeof value === "number" && Number.isFinite(value) && value > 0
+          ? value
+          : 0;
+      into.turns += turns;
+      into.input_tokens += count(part.input_tokens);
+      into.output_tokens += count(part.output_tokens);
+      into.cache_read_input_tokens += count(part.cache_read_input_tokens);
+      into.cache_creation_input_tokens += count(
+        part.cache_creation_input_tokens
+      );
+      if (typeof part.cost_usd === "number" && part.cost_usd >= 0)
+        into.cost_usd = (into.cost_usd ?? 0) + part.cost_usd;
+    };
+    const totals = empty();
+    const byDay = new Map<string, LiveUsageTotals>();
+    const byModel = new Map<
+      string,
+      LiveUsageTotals & { model: string; harness: LiveSession["harness"] }
+    >();
+    const byAgent = new Map<
+      string,
+      LiveUsageTotals & {
+        agent_id: string;
+        agent_name: string;
+        harness: LiveSession["harness"];
+      }
+    >();
+    for (const turn of turns) {
+      const usage = (turn.usage ?? {}) as LiveTurnUsage;
+      const harness = turn.harness as LiveSession["harness"];
+      add(totals, usage, 1);
+      const date = turn.completedAt!.toISOString().slice(0, 10);
+      if (!byDay.has(date)) byDay.set(date, empty());
+      add(byDay.get(date)!, usage, 1);
+      const agentKey = turn.agentId;
+      if (!byAgent.has(agentKey))
+        byAgent.set(agentKey, {
+          ...empty(),
+          agent_id: turn.agentId,
+          agent_name: names.get(turn.agentId) ?? "agent",
+          harness
+        });
+      add(byAgent.get(agentKey)!, usage, 1);
+      const models =
+        usage.models && Object.keys(usage.models).length
+          ? usage.models
+          : { [usage.model ?? "unknown"]: usage };
+      for (const [model, part] of Object.entries(models)) {
+        const key = `${harness}:${model}`;
+        if (!byModel.has(key)) byModel.set(key, { ...empty(), model, harness });
+        add(byModel.get(key)!, part, 1);
+      }
+    }
+    const tokens = (row: LiveUsageTotals) =>
+      row.input_tokens +
+      row.output_tokens +
+      row.cache_read_input_tokens +
+      row.cache_creation_input_tokens;
+    const byCost = (a: LiveUsageTotals, b: LiveUsageTotals) =>
+      (b.cost_usd ?? 0) - (a.cost_usd ?? 0) || tokens(b) - tokens(a);
+    // The newest report per agent, so a closed session's limits still show.
+    const seen = new Set<string>();
+    const limits: LiveUsageResponse["limits"] = [];
+    for (const row of sessions) {
+      const usage = row.usage as LiveUsageSnapshot;
+      if (!usage?.limits?.length || seen.has(row.agentId)) continue;
+      seen.add(row.agentId);
+      limits.push({
+        live_session_id: row.id,
+        agent_id: row.agentId,
+        agent_name: names.get(row.agentId) ?? "agent",
+        harness: row.harness as LiveSession["harness"],
+        usage
+      });
+    }
+    return {
+      since: since.toISOString(),
+      totals,
+      days: [...byDay.entries()]
+        .map(([date, row]) => ({ date, ...row }))
+        .sort((a, b) => a.date.localeCompare(b.date)),
+      models: [...byModel.values()].sort(byCost),
+      agents: [...byAgent.values()].sort(byCost),
+      limits
+    };
+  }
+
   async listForHuman(userId: string, projectId: string) {
     await this.permissions.projectAccess(userId, projectId);
     const rows = await this.db
@@ -1316,6 +1483,7 @@ export class LiveSessionService {
       capabilities: row.capabilities
         ? { ...(row.capabilities as LiveCapabilities), files: [] }
         : null,
+      usage: (row.usage as LiveUsageSnapshot | null) ?? null,
       queued_turns: active.filter((turn) => turn.status === "queued").length,
       last_seen_at: row.lastSeenAt.toISOString(),
       created_at: row.createdAt.toISOString(),

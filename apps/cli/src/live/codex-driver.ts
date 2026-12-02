@@ -5,11 +5,15 @@ import type { LiveChoice, LiveTurnOptions } from "@orchestrat/protocol";
 import {
   clip,
   effortLabel,
+  limitLabel,
+  percent,
+  unixDate,
   summarizeToolInput,
   SUMMARY_LIMIT,
   TEXT_LIMIT,
   type AgentDriver,
   type DriverCapabilities,
+  type DriverUsage,
   type TurnHandlers,
   type TurnOutcome
 } from "./driver.js";
@@ -40,6 +44,8 @@ type ActiveTurn = {
   interrupted: boolean;
   lastMessage: string;
   usage?: Record<string, unknown>;
+  /** The thread's token total when this turn began. */
+  base?: Message;
 };
 
 /**
@@ -65,6 +71,11 @@ export class CodexDriver implements AgentDriver {
   private effort: string | null = null;
   private speed: string | null = null;
   private catalog?: Message[];
+  private limits: DriverUsage["limits"] = [];
+  private plan: string | null = null;
+  private context: { tokens: number; window: number | null } | null = null;
+  /** The thread's running token total, to work out each turn's share. */
+  private threadTotal: Message = {};
 
   constructor(private readonly options: CodexDriverOptions) {}
 
@@ -143,6 +154,62 @@ export class CodexDriver implements AgentDriver {
       typeof response.serviceTier === "string"
         ? response.serviceTier
         : "default";
+    // API-key accounts have no plan limits; that's fine. Not awaited, so a
+    // slow answer never holds up the session.
+    void this.request("account/rateLimits/read", {})
+      .then((limits) => {
+        if (limits?.rateLimits)
+          this.setLimits(limits.rateLimits as Message, limits);
+      })
+      .catch(() => undefined);
+  }
+
+  usage(): DriverUsage | undefined {
+    if (!this.limits.length && !this.context) return undefined;
+    return {
+      limits: this.limits,
+      context_tokens: this.context?.tokens ?? null,
+      context_window: this.context?.window ?? null,
+      plan: this.plan
+    };
+  }
+
+  /** Codex's plan limits: a primary and a secondary window. */
+  private setLimits(snapshot: Message, response?: Message) {
+    const reached = typeof snapshot.rateLimitReachedType === "string";
+    const name =
+      typeof snapshot.limitName === "string" && snapshot.limitName
+        ? `${snapshot.limitName} `
+        : "";
+    const limits: DriverUsage["limits"] = [];
+    for (const key of ["primary", "secondary"] as const) {
+      const window = snapshot[key] as Message | null | undefined;
+      if (!window) continue;
+      const used = percent(window.usedPercent);
+      const minutes =
+        typeof window.windowDurationMins === "number"
+          ? window.windowDurationMins
+          : null;
+      limits.push({
+        id: `${String(snapshot.limitId ?? "codex")}:${key}`,
+        label: `${name}${limitLabel(key, minutes)}`.trim(),
+        used_percent: used,
+        resets_at: unixDate(window.resetsAt),
+        status:
+          reached && used !== null && used >= 100
+            ? "limited"
+            : used !== null && used >= 80
+              ? "warning"
+              : "ok"
+      });
+    }
+    if (limits.length) this.limits = limits;
+    if (typeof snapshot.planType === "string") this.plan = snapshot.planType;
+    if (response?.ordinaryUsageAllowed === false)
+      this.limits = this.limits.map((limit) => ({
+        ...limit,
+        status: "limited"
+      }));
   }
 
   async capabilities(): Promise<DriverCapabilities> {
@@ -379,6 +446,45 @@ export class CodexDriver implements AgentDriver {
       this.notification(message.method, (message.params as Message) ?? {});
   }
 
+  /** Context in use, from the last request of the thread. */
+  private tokenUsage(params: Message) {
+    const usage = params.tokenUsage as Message | undefined;
+    const last = usage?.last as Message | undefined;
+    if (last) {
+      const tokens =
+        Number(last.inputTokens ?? 0) + Number(last.outputTokens ?? 0);
+      if (Number.isFinite(tokens) && tokens > 0)
+        this.context = {
+          tokens,
+          window:
+            typeof usage?.modelContextWindow === "number"
+              ? usage.modelContextWindow
+              : null
+        };
+    }
+  }
+
+  /** This turn's tokens: the thread total now minus where the turn began. */
+  private turnUsage(turn: ActiveTurn, total: Message) {
+    turn.base ??= this.threadTotal;
+    this.threadTotal = total;
+    const delta = (key: string) =>
+      Math.max(0, Number(total[key] ?? 0) - Number(turn.base?.[key] ?? 0));
+    const cached = delta("cachedInputTokens");
+    const part = {
+      input_tokens: Math.max(0, delta("inputTokens") - cached),
+      output_tokens: delta("outputTokens"),
+      cache_read_input_tokens: cached,
+      cache_creation_input_tokens: delta("cacheWriteInputTokens")
+    };
+    return {
+      ...(this.model ? { model: this.model } : {}),
+      ...part,
+      reasoning_tokens: delta("reasoningOutputTokens"),
+      ...(this.model ? { models: { [this.model]: part } } : {})
+    };
+  }
+
   private ours(params: Message) {
     const turn = this.turn;
     if (!turn) return undefined;
@@ -392,6 +498,11 @@ export class CodexDriver implements AgentDriver {
   }
 
   private notification(method: string, params: Message) {
+    if (method === "account/rateLimits/updated") {
+      if (params.rateLimits) this.setLimits(params.rateLimits as Message);
+      return;
+    }
+    if (method === "thread/tokenUsage/updated") this.tokenUsage(params);
     const turn = this.ours(params);
     if (!turn) return;
     const item = params.item as Message | undefined;
@@ -412,14 +523,9 @@ export class CodexDriver implements AgentDriver {
         if (item) this.itemCompleted(turn, item);
         return;
       case "thread/tokenUsage/updated": {
-        const usage = params.tokenUsage as Message | undefined;
-        const last = (usage?.last ?? usage?.total) as Message | undefined;
-        if (last)
-          turn.usage = {
-            input_tokens: last.inputTokens,
-            output_tokens: last.outputTokens,
-            cache_read_input_tokens: last.cachedInputTokens
-          };
+        const total = (params.tokenUsage as Message | undefined)?.total as
+          Message | undefined;
+        if (total) turn.usage = this.turnUsage(turn, total);
         return;
       }
       case "turn/completed": {

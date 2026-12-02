@@ -96,6 +96,7 @@ export class LiveRunner {
   private ended?: (reason: string) => void;
   private interruptPressedAt = 0;
   private files: string[] = [];
+  private reportedUsage = "";
 
   constructor(private readonly options: LiveRunnerOptions) {
     this.session = options.liveSession;
@@ -230,6 +231,24 @@ export class LiveRunner {
       this.session = live_session;
     } catch {
       // The dashboard just won't offer the pickers.
+    }
+    await this.reportUsage();
+  }
+
+  /** Sends the agent's limits and context use when they've changed. */
+  private async reportUsage() {
+    const usage = this.options.driver.usage();
+    if (!usage || this.stopped) return;
+    const key = JSON.stringify(usage);
+    if (key === this.reportedUsage) return;
+    try {
+      const { live_session } = await this.options.api.update(this.session.id, {
+        usage
+      });
+      this.session = live_session;
+      this.reportedUsage = key;
+    } catch {
+      // Tried again after the next turn.
     }
   }
 
@@ -380,6 +399,7 @@ export class LiveRunner {
       );
     if (options?.model || options?.effort || options?.speed)
       await this.reportCapabilities();
+    await this.reportUsage();
     const id = driver.externalSessionId();
     if (id && id !== this.session.external_session_id)
       await api

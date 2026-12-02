@@ -3,6 +3,7 @@ import {
   liveSessionDetailResponseSchema,
   liveSessionResponseSchema,
   liveSessionsResponseSchema,
+  liveUsageResponseSchema,
   liveTurnEventsResponseSchema,
   liveTurnResponseSchema,
   type LiveApprovalResponse,
@@ -11,7 +12,8 @@ import {
   type LiveSessionsResponse,
   type LiveTurnEventsResponse,
   type LiveTurnOptions,
-  type LiveTurnResponse
+  type LiveTurnResponse,
+  type LiveUsageResponse
 } from "@orchestrat/protocol";
 import {
   apiErrorResponseSchema,
@@ -1346,6 +1348,14 @@ export class ApiClient {
   }
 
   // Live sessions: agents launched with `orchestrat claude|codex`.
+  getLiveUsage(projectId: string, days: number): Promise<LiveUsageResponse> {
+    return this.request(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/live-usage?days=${days}`,
+      { method: "GET" },
+      liveUsageResponseSchema
+    );
+  }
+
   listLiveSessions(projectId: string): Promise<LiveSessionsResponse> {
     return this.request(
       `/api/v1/projects/${encodeURIComponent(projectId)}/live-sessions`,

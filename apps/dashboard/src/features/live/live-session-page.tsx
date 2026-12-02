@@ -35,10 +35,10 @@ import { DashboardApiError, type ApiClient } from "@/lib/api/client";
 import { cn } from "@/lib/cn";
 import { AgentLogo, StatusDot } from "./agent-logo";
 import { Composer } from "./live-composer";
+import { SessionUsage, turnUsageLine } from "./live-usage";
 import {
   harnessLabel,
   sessionStatus,
-  turnCost,
   turnOrigin,
   turnSettings
 } from "./live-labels";
@@ -154,6 +154,7 @@ export function LiveSessionPage({
             </span>
           </p>
         </div>
+        <SessionUsage session={session} turns={turns} />
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
@@ -261,7 +262,7 @@ function TurnItem({
     ),
     enabled: turn.status !== "queued" && turn.status !== "cancelled"
   });
-  const cost = turnCost(turn);
+  const usageLine = turnUsageLine(turn);
   const settings = turnSettings(turn, session);
   const end = useRef<HTMLDivElement>(null);
   const count = events.data?.events.length ?? 0;
@@ -273,7 +274,7 @@ function TurnItem({
     turn.status === "interrupted" ? "Interrupted" : undefined,
     turn.status === "cancelled" ? "Cancelled" : undefined,
     turn.completed_at ? time(turn.completed_at) : undefined,
-    cost
+    usageLine || undefined
   ].filter(Boolean);
 
   return (

@@ -120,6 +120,53 @@ export const liveTurnOptionsSchema = z.object({
 });
 export type LiveTurnOptions = z.infer<typeof liveTurnOptionsSchema>;
 
+/** One usage limit window, e.g. Claude's 5-hour or weekly limit. */
+export const liveLimitSchema = z.object({
+  id: z.string().min(1).max(100),
+  label: z.string().max(100),
+  /** 0 to 100, or null when the agent only says whether it's allowed. */
+  used_percent: z.number().min(0).max(100).nullable(),
+  resets_at: dateSchema.nullable(),
+  status: z.enum(["ok", "warning", "limited"]).default("ok")
+});
+export type LiveLimit = z.infer<typeof liveLimitSchema>;
+
+/** The agent's latest limits and context use, reported by the wrapper. */
+export const liveUsageSnapshotSchema = z.object({
+  limits: z.array(liveLimitSchema).max(10).default([]),
+  context_tokens: z.number().int().nonnegative().nullable().default(null),
+  context_window: z.number().int().positive().nullable().default(null),
+  plan: z.string().max(100).nullable().default(null),
+  updated_at: dateSchema.nullable().default(null)
+});
+export type LiveUsageSnapshot = z.infer<typeof liveUsageSnapshotSchema>;
+
+/**
+ * A turn's usage. Token counts don't overlap: input excludes cache reads
+ * and writes. cost_usd is what the agent reports (Claude Code does; Codex
+ * doesn't). models splits the turn by model, subagents included.
+ */
+export type LiveTurnUsage = {
+  model?: string;
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_read_input_tokens?: number;
+  cache_creation_input_tokens?: number;
+  reasoning_tokens?: number;
+  cost_usd?: number;
+  duration_ms?: number;
+  models?: Record<
+    string,
+    {
+      input_tokens?: number;
+      output_tokens?: number;
+      cache_read_input_tokens?: number;
+      cache_creation_input_tokens?: number;
+      cost_usd?: number;
+    }
+  >;
+};
+
 export const liveSessionSchema = z.object({
   id: idSchema,
   project_id: idSchema,
@@ -135,6 +182,7 @@ export const liveSessionSchema = z.object({
   external_session_id: z.string().nullable(),
   current_turn_id: idSchema.nullable(),
   capabilities: liveCapabilitiesSchema.nullable(),
+  usage: liveUsageSnapshotSchema.nullable(),
   queued_turns: z.number().int().nonnegative(),
   last_seen_at: dateSchema,
   created_at: dateSchema,
@@ -233,7 +281,8 @@ export type OpenLiveSessionRequest = z.input<
 export const updateLiveSessionAgentRequestSchema = z.object({
   external_session_id: z.string().trim().min(1).max(256).optional(),
   accepts_agent_turns: z.boolean().optional(),
-  capabilities: liveCapabilitiesSchema.optional()
+  capabilities: liveCapabilitiesSchema.optional(),
+  usage: liveUsageSnapshotSchema.optional()
 });
 export type UpdateLiveSessionAgentRequest = z.input<
   typeof updateLiveSessionAgentRequestSchema
@@ -364,3 +413,46 @@ export const liveTurnLimits = {
   maxQueued: 20,
   maxEventsPerTurn: 2000
 } as const;
+
+const usageTotalsSchema = z.object({
+  turns: z.number().int().nonnegative(),
+  input_tokens: z.number().nonnegative(),
+  output_tokens: z.number().nonnegative(),
+  cache_read_input_tokens: z.number().nonnegative(),
+  cache_creation_input_tokens: z.number().nonnegative(),
+  /** Null when no turn in the group reported a cost. */
+  cost_usd: z.number().nonnegative().nullable()
+});
+export type LiveUsageTotals = z.infer<typeof usageTotalsSchema>;
+
+export const liveUsageQuerySchema = z.object({
+  days: z.coerce.number().int().min(1).max(90).default(30)
+});
+
+/** Usage across a project's live sessions over a window of days. */
+export const liveUsageResponseSchema = z.object({
+  since: dateSchema,
+  totals: usageTotalsSchema,
+  days: z.array(usageTotalsSchema.extend({ date: z.string() })),
+  models: z.array(
+    usageTotalsSchema.extend({ model: z.string(), harness: liveHarnessSchema })
+  ),
+  agents: z.array(
+    usageTotalsSchema.extend({
+      agent_id: idSchema,
+      agent_name: z.string(),
+      harness: liveHarnessSchema
+    })
+  ),
+  /** The latest limits each agent reported. */
+  limits: z.array(
+    z.object({
+      live_session_id: idSchema,
+      agent_id: idSchema,
+      agent_name: z.string(),
+      harness: liveHarnessSchema,
+      usage: liveUsageSnapshotSchema
+    })
+  )
+});
+export type LiveUsageResponse = z.infer<typeof liveUsageResponseSchema>;

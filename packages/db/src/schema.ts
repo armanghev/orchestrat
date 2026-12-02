@@ -1662,6 +1662,7 @@ export const liveSessions = pgTable(
     externalSessionId: text("external_session_id"),
     /** What the agent supports (models, efforts, commands, files). */
     capabilities: jsonb("capabilities").$type<Record<string, unknown>>(),
+    usage: jsonb("usage").$type<Record<string, unknown>>(),
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
@@ -1752,6 +1753,10 @@ export const agentTurns = pgTable(
     index("agent_turns_origin_agent_created_idx").on(
       table.originAgentId,
       table.createdAt
+    ),
+    index("agent_turns_project_completed_idx").on(
+      table.projectId,
+      table.completedAt
     ),
     check(
       "agent_turns_origin_type_valid",

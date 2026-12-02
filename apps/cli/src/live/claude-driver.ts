@@ -6,12 +6,16 @@ import type { LiveTurnOptions } from "@orchestrat/protocol";
 import {
   clip,
   effortLabel,
+  limitLabel,
+  percent,
   promptWithMentions,
+  unixDate,
   resultText,
   summarizeToolInput,
   TEXT_LIMIT,
   type AgentDriver,
   type DriverCapabilities,
+  type DriverUsage,
   type TurnHandlers,
   type TurnOutcome
 } from "./driver.js";
@@ -82,6 +86,8 @@ export class ClaudeDriver implements AgentDriver {
   private info: Message = {};
   private model: string | null = null;
   private effort: string | null = null;
+  private limits = new Map<string, DriverUsage["limits"][number]>();
+  private context: { tokens: number; window: number | null } | null = null;
 
   constructor(private readonly options: ClaudeDriverOptions) {
     this.sessionId = options.resume;
@@ -360,6 +366,8 @@ export class ClaudeDriver implements AgentDriver {
         return this.toolResults(message);
       case "result":
         return this.result(message);
+      case "rate_limit_event":
+        return this.rateLimit(message);
       default:
         return;
     }
@@ -420,11 +428,104 @@ export class ClaudeDriver implements AgentDriver {
     }
   }
 
+  usage(): DriverUsage | undefined {
+    if (!this.limits.size && !this.context) return undefined;
+    const account = (this.info.account as Message | undefined) ?? {};
+    return {
+      limits: [...this.limits.values()],
+      context_tokens: this.context?.tokens ?? null,
+      context_window: this.context?.window ?? null,
+      plan:
+        typeof account.subscriptionType === "string"
+          ? account.subscriptionType
+          : null
+    };
+  }
+
+  /** Claude Code's subscription limits: 5-hour, weekly and so on. */
+  private rateLimit(message: Message) {
+    const info = (message.rate_limit_info as Message | undefined) ?? {};
+    const status = (value: unknown): "ok" | "warning" | "limited" =>
+      value === "rejected"
+        ? "limited"
+        : value === "allowed_warning"
+          ? "warning"
+          : "ok";
+    const windows = (info.unifiedWindows as Record<string, Message>) ?? {};
+    for (const [id, window] of Object.entries(windows)) {
+      const used = percent(
+        typeof window.utilization === "number"
+          ? window.utilization * 100
+          : undefined
+      );
+      this.limits.set(id, {
+        id,
+        label: limitLabel(id),
+        used_percent: used,
+        resets_at: unixDate(window.resetsAt),
+        status:
+          status(window.status) === "ok" && used !== null && used >= 80
+            ? "warning"
+            : status(window.status)
+      });
+    }
+    if (!Object.keys(windows).length && typeof info.rateLimitType === "string")
+      this.limits.set(info.rateLimitType, {
+        id: info.rateLimitType,
+        label: limitLabel(info.rateLimitType),
+        used_percent: percent(
+          typeof info.utilization === "number"
+            ? info.utilization * 100
+            : undefined
+        ),
+        resets_at: unixDate(info.resetsAt),
+        status: status(info.status)
+      });
+  }
+
   private result(message: Message) {
     const turn = this.turn;
     if (!turn) return;
     this.turn = undefined;
     const usage = (message.usage as Message | undefined) ?? {};
+    const byModel = (message.modelUsage as Record<string, Message>) ?? {};
+    const models = Object.fromEntries(
+      Object.entries(byModel).map(([model, part]) => [
+        model,
+        {
+          input_tokens: part.inputTokens,
+          output_tokens: part.outputTokens,
+          cache_read_input_tokens: part.cacheReadInputTokens,
+          cache_creation_input_tokens: part.cacheCreationInputTokens,
+          cost_usd: part.costUSD
+        }
+      ])
+    );
+    const main = Object.entries(byModel).sort(
+      ([, a], [, b]) => Number(b.costUSD ?? 0) - Number(a.costUSD ?? 0)
+    )[0];
+    // The last request's prompt is what's in the context window now.
+    const iterations = Array.isArray(usage.iterations)
+      ? (usage.iterations as Message[])
+      : [];
+    const last = iterations.at(-1) ?? usage;
+    const inContext = [
+      "input_tokens",
+      "cache_read_input_tokens",
+      "cache_creation_input_tokens",
+      "output_tokens"
+    ]
+      .map((key) => Number(last[key] ?? 0))
+      .reduce((sum, value) => sum + (Number.isFinite(value) ? value : 0), 0);
+    if (inContext > 0)
+      this.context = {
+        tokens: inContext,
+        window:
+          typeof main?.[1].contextWindow === "number"
+            ? main[1].contextWindow
+            : null
+      };
+    const details = (usage.output_tokens_details as Message | undefined) ?? {};
     const failed = message.subtype !== "success" || message.is_error === true;
     const text =
       typeof message.result === "string" && message.result
@@ -448,12 +549,16 @@ export class ClaudeDriver implements AgentDriver {
           }
         : {}),
       usage: {
+        ...(main ? { model: main[0] } : {}),
         input_tokens: usage.input_tokens,
         output_tokens: usage.output_tokens,
         cache_read_input_tokens: usage.cache_read_input_tokens,
+        cache_creation_input_tokens: usage.cache_creation_input_tokens,
+        reasoning_tokens: details.thinking_tokens,
         cost_usd: message.total_cost_usd,
         duration_ms: message.duration_ms,
-        num_turns: message.num_turns
+        num_turns: message.num_turns,
+        ...(Object.keys(models).length ? { models } : {})
       }
     });
   }

@@ -430,6 +430,176 @@ test("the Claude driver reports its models and switches model and effort", async
   assert.equal(controls.length, 4);
 });
 
+test("the Claude driver reports limits, context and usage by model", async () => {
+  const child = fakeProcess((message, reply) => {
+    if (message.type === "control_request")
+      return reply({
+        type: "control_response",
+        response: {
+          subtype: "success",
+          request_id: message.request_id,
+          response:
+            message.request.subtype === "initialize"
+              ? { account: { subscriptionType: "Max" } }
+              : {}
+        }
+      });
+    if (message.type === "user") {
+      reply({
+        type: "rate_limit_event",
+        rate_limit_info: {
+          status: "allowed",
+          unifiedWindows: {
+            five_hour: {
+              utilization: 0.85,
+              resetsAt: 1796763600,
+              status: "allowed"
+            },
+            seven_day: { utilization: 0.02, status: "allowed" }
+          }
+        }
+      });
+      reply({
+        type: "result",
+        subtype: "success",
+        result: "ok",
+        total_cost_usd: 0.3,
+        usage: {
+          input_tokens: 5,
+          output_tokens: 7,
+          cache_read_input_tokens: 100,
+          cache_creation_input_tokens: 20,
+          iterations: [
+            {
+              input_tokens: 5,
+              output_tokens: 7,
+              cache_read_input_tokens: 100,
+              cache_creation_input_tokens: 20
+            }
+          ]
+        },
+        modelUsage: {
+          "claude-opus": {
+            inputTokens: 4,
+            outputTokens: 6,
+            costUSD: 0.25,
+            contextWindow: 200000
+          },
+          "claude-haiku": { inputTokens: 1, outputTokens: 1, costUSD: 0.05 }
+        }
+      });
+    }
+  });
+  const driver = new ClaudeDriver({ cwd: "/tmp", env: {}, spawn: () => child });
+  await driver.start();
+  assert.equal(driver.usage(), undefined);
+  const outcome = await driver.runTurn("go", collect());
+  assert.equal(outcome.usage?.model, "claude-opus");
+  assert.equal(outcome.usage?.cache_creation_input_tokens, 20);
+  assert.deepEqual(Object.keys(outcome.usage?.models as Json), [
+    "claude-opus",
+    "claude-haiku"
+  ]);
+  assert.deepEqual(driver.usage(), {
+    limits: [
+      {
+        id: "five_hour",
+        label: "5-hour limit",
+        used_percent: 85,
+        resets_at: new Date(1796763600 * 1000).toISOString(),
+        status: "warning"
+      },
+      {
+        id: "seven_day",
+        label: "Weekly limit",
+        used_percent: 2,
+        resets_at: null,
+        status: "ok"
+      }
+    ],
+    context_tokens: 132,
+    context_window: 200000,
+    plan: "Max"
+  });
+});
+
+test("the Codex driver counts each turn's own tokens and reads plan limits", async () => {
+  let turns = 0;
+  const child = fakeProcess((message, reply) => {
+    if (message.method === "initialize") reply({ id: message.id, result: {} });
+    if (message.method === "thread/start")
+      reply({
+        id: message.id,
+        result: { thread: { id: "thread-1" }, model: "gpt-a" }
+      });
+    if (message.method === "account/rateLimits/read")
+      reply({
+        id: message.id,
+        result: {
+          rateLimits: {
+            limitId: "codex",
+            planType: "pro",
+            primary: { usedPercent: 30, windowDurationMins: 300 },
+            secondary: { usedPercent: 90, windowDurationMins: 10080 }
+          }
+        }
+      });
+    if (message.method === "turn/start") {
+      turns += 1;
+      const id = `t${turns}`;
+      reply({ id: message.id, result: { turn: { id } } });
+      const total = turns === 1 ? 100 : 160;
+      reply({
+        method: "thread/tokenUsage/updated",
+        params: {
+          threadId: "thread-1",
+          turnId: id,
+          tokenUsage: {
+            total: {
+              inputTokens: total,
+              cachedInputTokens: total / 2,
+              outputTokens: 10 * turns,
+              reasoningOutputTokens: 0,
+              totalTokens: total + 10 * turns
+            },
+            last: { inputTokens: total, outputTokens: 10, totalTokens: 0 },
+            modelContextWindow: 1000
+          }
+        }
+      });
+      reply({
+        method: "turn/completed",
+        params: { turn: { id, status: "completed", error: null } }
+      });
+    }
+  });
+  const driver = new CodexDriver({ cwd: "/tmp", env: {}, spawn: () => child });
+  await driver.start();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  const first = await driver.runTurn("one", collect());
+  assert.equal(first.usage?.input_tokens, 50);
+  assert.equal(first.usage?.cache_read_input_tokens, 50);
+  const second = await driver.runTurn("two", collect());
+  assert.equal(second.usage?.input_tokens, 30);
+  assert.equal(second.usage?.output_tokens, 10);
+  assert.deepEqual(Object.keys(second.usage?.models as Json), ["gpt-a"]);
+  const usage = driver.usage()!;
+  assert.deepEqual(
+    usage.limits.map((limit) => [
+      limit.label,
+      limit.used_percent,
+      limit.status
+    ]),
+    [
+      ["5-hour limit", 30, "ok"],
+      ["Weekly limit", 90, "warning"]
+    ]
+  );
+  assert.equal(usage.plan, "pro");
+  assert.equal(usage.context_tokens, 170);
+  assert.equal(usage.context_window, 1000);
+});
+
 test("the Codex driver lists models and skills and sends turn overrides", async () => {
   let started: Json | undefined;
   const child = fakeProcess((message, reply) => {
@@ -545,6 +715,7 @@ const liveSession = (overrides: Partial<LiveSession> = {}): LiveSession => ({
   external_session_id: null,
   current_turn_id: null,
   capabilities: null,
+  usage: null,
   queued_turns: 0,
   last_seen_at: new Date().toISOString(),
   created_at: new Date().toISOString(),
@@ -635,6 +806,22 @@ class FakeDriver implements AgentDriver {
       speed: null,
       commands: []
     });
+  }
+  usage() {
+    return {
+      limits: [
+        {
+          id: "five_hour",
+          label: "5-hour limit",
+          used_percent: 10,
+          resets_at: null,
+          status: "ok" as const
+        }
+      ],
+      context_tokens: 1000,
+      context_window: 200_000,
+      plan: null
+    };
   }
   externalSessionId() {
     return "ext-1";
@@ -838,6 +1025,11 @@ test("the runner reports capabilities and hands turn options to the agent", asyn
   const reported = api.calls.find(([name]) => name === "update")![1] as Json;
   assert.equal(reported.capabilities.model, "opus");
   assert.deepEqual(reported.capabilities.files, ["README.md", "src/app.ts"]);
+  await waitFor(() =>
+    api.calls.some(
+      ([name, input]) => name === "update" && Boolean((input as Json).usage)
+    )
+  );
   const options = { model: "opus", effort: "low" };
   api.push({ turns: [turn({ status: "queued", options })] });
   await waitFor(() => driver.prompts.length === 1);

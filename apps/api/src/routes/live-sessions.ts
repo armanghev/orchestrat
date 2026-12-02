@@ -11,6 +11,7 @@ import {
   openLiveSessionRequestSchema,
   projectTaskParamsSchema,
   resolveLiveApprovalRequestSchema,
+  liveUsageQuerySchema,
   startLiveTurnRequestSchema,
   updateLiveSessionAgentRequestSchema,
   updateLiveSessionHumanRequestSchema
@@ -189,6 +190,13 @@ export async function humanLiveSessionRoutes(
 
   app.get("/projects/:projectId/live-sessions", (request) =>
     live.listForHuman(request.userId, project(request))
+  );
+  app.get("/projects/:projectId/live-usage", (request) =>
+    live.usageForHuman(
+      request.userId,
+      project(request),
+      liveUsageQuerySchema.parse(request.query).days
+    )
   );
   app.get("/projects/:projectId/live-sessions/:liveSessionId", (request) =>
     live.detailForHuman(

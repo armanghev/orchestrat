@@ -489,3 +489,78 @@ test("the wrapper reports what its agent supports and turns carry options", asyn
     await app.close();
   }
 });
+
+test("usage adds up by model and agent, and the latest limits show", async () => {
+  const { app, asAgent, asHuman, createAgent, openLive } = await setup();
+  try {
+    const claude = await createAgent("claude-code");
+    const live = await openLive(claude, "claude-code");
+    const finishTurn = async (usage: Record<string, unknown>) => {
+      const turn = (
+        await asAgent(claude, "POST", `/live-sessions/${live.id}/local-turns`, {
+          prompt: "hi"
+        })
+      ).json().turn;
+      const done = await asAgent(claude, "POST", `/turns/${turn.id}/finish`, {
+        status: "completed",
+        result: "ok",
+        usage
+      });
+      assert.equal(done.statusCode, 200, done.body);
+    };
+    await finishTurn({
+      input_tokens: 10,
+      output_tokens: 5,
+      cost_usd: 0.5,
+      models: {
+        opus: { input_tokens: 8, output_tokens: 4, cost_usd: 0.4 },
+        haiku: { input_tokens: 2, output_tokens: 1, cost_usd: 0.1 }
+      }
+    });
+    await finishTurn({ model: "opus", input_tokens: 1, cost_usd: 0.25 });
+    const reported = await asAgent(
+      claude,
+      "PATCH",
+      `/live-sessions/${live.id}`,
+      {
+        usage: {
+          limits: [
+            {
+              id: "five_hour",
+              label: "5-hour limit",
+              used_percent: 42,
+              resets_at: "2026-12-02T05:00:00.000Z"
+            }
+          ],
+          context_tokens: 30_000,
+          context_window: 200_000
+        }
+      }
+    );
+    assert.equal(reported.statusCode, 200, reported.body);
+    assert.equal(reported.json().live_session.usage.limits[0].status, "ok");
+
+    const usage = await asHuman("bob", "GET", "/live-usage?days=7");
+    assert.equal(usage.statusCode, 200, usage.body);
+    const body = usage.json();
+    assert.equal(body.totals.turns, 2);
+    assert.equal(body.totals.input_tokens, 11);
+    assert.equal(body.totals.cost_usd, 0.75);
+    assert.deepEqual(
+      body.models.map((row: { model: string; cost_usd: number }) => [
+        row.model,
+        row.cost_usd
+      ]),
+      [
+        ["opus", 0.65],
+        ["haiku", 0.1]
+      ]
+    );
+    assert.equal(body.agents[0].agent_name, "claude-code");
+    assert.equal(body.days.length, 1);
+    assert.equal(body.limits[0].usage.limits[0].used_percent, 42);
+    assert.equal(body.limits[0].usage.context_window, 200_000);
+  } finally {
+    await app.close();
+  }
+});

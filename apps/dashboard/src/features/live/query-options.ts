@@ -7,6 +7,8 @@ export const liveKeys = {
   project: (projectId: string) => [...liveKeys.all, projectId] as const,
   sessions: (projectId: string) =>
     [...liveKeys.project(projectId), "sessions"] as const,
+  usage: (projectId: string, days: number) =>
+    [...liveKeys.project(projectId), "usage", days] as const,
   session: (projectId: string, liveSessionId: string) =>
     [...liveKeys.project(projectId), "session", liveSessionId] as const,
   events: (projectId: string, liveSessionId: string, turnId: string) =>
@@ -19,6 +21,17 @@ export const liveSessionsQueryOptions = (api: ApiClient, projectId: string) =>
     queryFn: () => api.listLiveSessions(projectId),
     // Online and offline flip without project events, so refresh now and then.
     refetchInterval: 15_000
+  });
+
+export const liveUsageQueryOptions = (
+  api: ApiClient,
+  projectId: string,
+  days: number
+) =>
+  queryOptions({
+    queryKey: liveKeys.usage(projectId, days),
+    queryFn: () => api.getLiveUsage(projectId, days),
+    refetchInterval: 60_000
   });
 
 export const liveSessionQueryOptions = (

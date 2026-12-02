@@ -61,11 +61,6 @@ export function turnOrigin(
   return `Sent by ${name ?? "another agent"}`;
 }
 
-export function turnCost(turn: LiveTurn) {
-  const cost = turn.usage?.cost_usd;
-  return typeof cost === "number" ? `$${cost.toFixed(2)}` : undefined;
-}
-
 /** "Haiku · effort low · /review · src/app.ts" for a turn's own settings. */
 export function turnSettings(turn: LiveTurn, session: LiveSession) {
   const options = turn.options;
