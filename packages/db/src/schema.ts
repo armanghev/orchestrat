@@ -1643,3 +1643,198 @@ export const handoffs = pgTable(
     check("handoffs_hop_nonnegative", sql`${table.hop} >= 0`)
   ]
 ).enableRLS();
+
+// Live sessions: an agent started through `orchestrat claude|codex` that the
+// dashboard and other agents can send turns to. One row per wrapper run.
+export const liveSessions = pgTable(
+  "live_sessions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    projectId: uuid("project_id").notNull(),
+    agentId: uuid("agent_id").notNull(),
+    agentSessionId: uuid("agent_session_id").notNull(),
+    branchId: uuid("branch_id").notNull(),
+    harness: text("harness").notNull(),
+    mode: text("mode").notNull(),
+    label: text("label").notNull(),
+    status: text("status").default("idle").notNull(),
+    acceptsAgentTurns: boolean("accepts_agent_turns").default(false).notNull(),
+    externalSessionId: text("external_session_id"),
+    /** What the agent supports (models, efforts, commands, files). */
+    capabilities: jsonb("capabilities").$type<Record<string, unknown>>(),
+    usage: jsonb("usage").$type<Record<string, unknown>>(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    ...timestamps,
+    closedAt: timestamp("closed_at", { withTimezone: true })
+  },
+  (table) => [
+    unique("live_sessions_project_id_id_unique").on(table.projectId, table.id),
+    foreignKey({
+      columns: [table.projectId, table.agentId],
+      foreignColumns: [agents.projectId, agents.id],
+      name: "live_sessions_agent_project_fk"
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.projectId, table.agentSessionId],
+      foreignColumns: [agentSessions.projectId, agentSessions.id],
+      name: "live_sessions_agent_session_project_fk"
+    }).onDelete("cascade"),
+    index("live_sessions_project_status_idx").on(table.projectId, table.status),
+    check(
+      "live_sessions_harness_valid",
+      sql`${table.harness} in ('claude-code', 'codex', 'gemini', 'cursor', 'copilot', 'opencode', 'qwen', 'goose', 'kimi', 'amp', 'acp')`
+    ),
+    check(
+      "live_sessions_mode_valid",
+      sql`${table.mode} in ('headless', 'tui', 'watch')`
+    ),
+    check(
+      "live_sessions_status_valid",
+      sql`${table.status} in ('idle', 'running', 'closed')`
+    ),
+    check("live_sessions_label_not_blank", sql`btrim(${table.label}) <> ''`)
+  ]
+).enableRLS();
+
+export const agentTurns = pgTable(
+  "agent_turns",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    projectId: uuid("project_id").notNull(),
+    liveSessionId: uuid("live_session_id").notNull(),
+    prompt: text("prompt").notNull(),
+    /** Model, effort, speed and attachments picked for this turn. */
+    options: jsonb("options").$type<Record<string, unknown>>(),
+    originType: text("origin_type").notNull(),
+    originUserId: uuid("origin_user_id").references(() => users.id, {
+      onDelete: "set null"
+    }),
+    originAgentId: uuid("origin_agent_id"),
+    originLiveSessionId: uuid("origin_live_session_id"),
+    parentTurnId: uuid("parent_turn_id"),
+    depth: integer("depth").default(0).notNull(),
+    status: text("status").default("queued").notNull(),
+    result: text("result"),
+    error: text("error"),
+    usage: jsonb("usage").$type<Record<string, unknown>>(),
+    eventCount: integer("event_count").default(0).notNull(),
+    /** When a commands poll first handed this queued turn to the wrapper. */
+    offeredAt: timestamp("offered_at", { withTimezone: true }),
+    interruptRequestedAt: timestamp("interrupt_requested_at", {
+      withTimezone: true
+    }),
+    interruptDeliveredAt: timestamp("interrupt_delivered_at", {
+      withTimezone: true
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    completedAt: timestamp("completed_at", { withTimezone: true })
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.projectId, table.liveSessionId],
+      foreignColumns: [liveSessions.projectId, liveSessions.id],
+      name: "agent_turns_live_session_project_fk"
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.projectId, table.originAgentId],
+      foreignColumns: [agents.projectId, agents.id],
+      name: "agent_turns_origin_agent_project_fk"
+    }).onDelete("cascade"),
+    index("agent_turns_session_status_created_idx").on(
+      table.liveSessionId,
+      table.status,
+      table.createdAt
+    ),
+    index("agent_turns_origin_agent_created_idx").on(
+      table.originAgentId,
+      table.createdAt
+    ),
+    index("agent_turns_project_completed_idx").on(
+      table.projectId,
+      table.completedAt
+    ),
+    check(
+      "agent_turns_origin_type_valid",
+      sql`${table.originType} in ('human', 'agent', 'local')`
+    ),
+    check(
+      "agent_turns_status_valid",
+      sql`${table.status} in ('queued', 'running', 'completed', 'failed', 'interrupted', 'cancelled')`
+    ),
+    check("agent_turns_depth_nonnegative", sql`${table.depth} >= 0`)
+  ]
+).enableRLS();
+
+export const agentTurnEvents = pgTable(
+  "agent_turn_events",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    projectId: uuid("project_id").notNull(),
+    turnId: uuid("turn_id")
+      .notNull()
+      .references(() => agentTurns.id, { onDelete: "cascade" }),
+    seq: integer("seq").notNull(),
+    kind: text("kind").notNull(),
+    payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull()
+  },
+  (table) => [
+    uniqueIndex("agent_turn_events_turn_seq_unique").on(
+      table.turnId,
+      table.seq
+    ),
+    check("agent_turn_events_seq_positive", sql`${table.seq} > 0`)
+  ]
+).enableRLS();
+
+export const liveApprovals = pgTable(
+  "live_approvals",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    projectId: uuid("project_id").notNull(),
+    liveSessionId: uuid("live_session_id").notNull(),
+    turnId: uuid("turn_id")
+      .notNull()
+      .references(() => agentTurns.id, { onDelete: "cascade" }),
+    requestId: text("request_id").notNull(),
+    tool: text("tool").notNull(),
+    summary: text("summary").notNull(),
+    status: text("status").default("pending").notNull(),
+    decidedBy: text("decided_by"),
+    decidedByUserId: uuid("decided_by_user_id").references(() => users.id, {
+      onDelete: "set null"
+    }),
+    note: text("note"),
+    deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    decidedAt: timestamp("decided_at", { withTimezone: true })
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.projectId, table.liveSessionId],
+      foreignColumns: [liveSessions.projectId, liveSessions.id],
+      name: "live_approvals_live_session_project_fk"
+    }).onDelete("cascade"),
+    uniqueIndex("live_approvals_session_request_unique").on(
+      table.liveSessionId,
+      table.requestId
+    ),
+    check(
+      "live_approvals_status_valid",
+      sql`${table.status} in ('pending', 'allowed', 'denied', 'expired')`
+    ),
+    check(
+      "live_approvals_decided_by_valid",
+      sql`${table.decidedBy} is null or ${table.decidedBy} in ('human', 'local')`
+    )
+  ]
+).enableRLS();

@@ -3,6 +3,7 @@ import type { LucideIcon } from "lucide-react";
 import {
   Activity,
   Bot,
+  SquareTerminal,
   ChevronsUpDown,
   FileText,
   FolderKanban,
@@ -59,6 +60,7 @@ const routeIcons: Record<NavigationDestination, LucideIcon> = {
   overview: Gauge,
   tasks: FolderKanban,
   agents: Bot,
+  live: SquareTerminal,
   documents: FileText,
   messages: MessagesSquare,
   activity: Activity,
@@ -66,7 +68,10 @@ const routeIcons: Record<NavigationDestination, LucideIcon> = {
   settings: Settings
 };
 const routeGroups: { label: string; routes: NavigationDestination[] }[] = [
-  { label: "Workspace", routes: ["overview", "tasks", "agents", "messages"] },
+  {
+    label: "Workspace",
+    routes: ["overview", "tasks", "agents", "live", "messages"]
+  },
   { label: "Knowledge", routes: ["documents", "activity"] },
   { label: "Administration", routes: ["decisions", "settings"] }
 ];

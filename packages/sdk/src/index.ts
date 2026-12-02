@@ -96,6 +96,8 @@ import { AttentionApi } from "./attention.js";
 export * from "./attention.js";
 import { BranchesApi } from "./branches.js";
 export * from "./branches.js";
+import { LiveApi } from "./live.js";
+export * from "./live.js";
 
 type Fetch = typeof globalThis.fetch;
 type Sleep = (milliseconds: number) => Promise<void>;
@@ -164,6 +166,7 @@ export class AgentApiClient {
   private readonly branchHeaders: Record<string, string>;
   readonly attention: AttentionApi;
   readonly branches: BranchesApi;
+  readonly live: LiveApi;
 
   constructor(options: AgentApiClientOptions) {
     this.baseUrl = validateAgentApiBaseUrl(options.baseUrl);
@@ -183,6 +186,7 @@ export class AgentApiClient {
     };
     this.attention = new AttentionApi(this.request.bind(this));
     this.branches = new BranchesApi(this.request.bind(this));
+    this.live = new LiveApi(this.request.bind(this));
   }
 
   get branchId() {

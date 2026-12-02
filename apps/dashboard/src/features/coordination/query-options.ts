@@ -5,6 +5,7 @@ import { messagingKeys } from "@/features/messaging/query-options";
 import { attentionKeys } from "@/features/attention/query-options";
 import { branchKeys } from "@/features/branches/query-options";
 import { repositoryKeys } from "@/features/repository/query-options";
+import { liveKeys } from "@/features/live/query-options";
 
 const knownRealtimeEventTypes = new Set([
   "task.created",
@@ -338,6 +339,9 @@ export function invalidateRealtimeEvent(
         : []),
       ...events
     ]);
+  // Live sessions and their turns only change the live pages and activity.
+  if (event.entity_type === "live" || event.entity_type === "turn")
+    return invalidate([liveKeys.project(projectId), ...events]);
   if (!knownRealtimeEventTypes.has(event.event_type))
     return invalidateCoordinationQueries(queryClient, projectId);
   const entity = event.entity_type;

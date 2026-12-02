@@ -88,6 +88,11 @@ import { AttentionService } from "./services/attention-service.js";
 import { AttentionWaitHub } from "./services/attention-wait-hub.js";
 import { HandoffService } from "./services/handoff-service.js";
 import { TaskStatusService } from "./services/task-status-service.js";
+import { LiveSessionService } from "./services/live-session-service.js";
+import {
+  agentLiveSessionRoutes,
+  humanLiveSessionRoutes
+} from "./routes/live-sessions.js";
 import {
   agentAttentionRoutes,
   humanAttentionRoutes
@@ -203,6 +208,7 @@ export function buildApp(options: AppOptions) {
   const waits = new AttentionWaitHub(attention, db);
   const statuses = new TaskStatusService(db, claims);
   const handoffs = new HandoffService(db, chats);
+  const live = new LiveSessionService(db);
   const documents = new DocumentService(db, options.documentStorage);
   const projects = new ProjectService(
     db,
@@ -557,6 +563,7 @@ export function buildApp(options: AppOptions) {
       api.register(humanRepositoryRoutes, { repositories });
       api.register(integrationRoutes, { integrations, projects });
       api.register(humanChatRoutes, { chats });
+      api.register(humanLiveSessionRoutes, { live });
       api.register(projectMemberRoutes, { memberships });
       api.register(humanAttentionRoutes, {
         attention,
@@ -611,6 +618,7 @@ export function buildApp(options: AppOptions) {
       api.register(agentActionRoutes, { agents, tasks, claims });
       api.register(agentBranchRoutes, { branches });
       api.register(agentChatRoutes, { chats });
+      api.register(agentLiveSessionRoutes, { live });
       api.register(agentAttentionRoutes, {
         attention,
         waits,

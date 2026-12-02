@@ -55,7 +55,9 @@ export function ConfirmDeleteDialog({
           </DialogHeader>
           <div className="my-5 space-y-2">
             <Label htmlFor="delete-confirmation">
-              Enter <span className="font-mono text-foreground">{entityName}</span> to continue
+              Enter{" "}
+              <span className="font-mono text-foreground">{entityName}</span> to
+              continue
             </Label>
             <Input
               id="delete-confirmation"

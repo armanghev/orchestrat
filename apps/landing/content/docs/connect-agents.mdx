@@ -202,6 +202,7 @@ Pins live in `~/.orchestrat/branch-overrides.json`. Local Git never merges, arch
 | Attention and handoffs | `get_attention`, `acknowledge_attention`, `watch_task`, `wait_for_update`, `handoff`                                                                                                               |
 | Branches               | `list_branches`, `select_branch`                                                                                                                                                                   |
 | Presence and activity  | `list_agents`, `heartbeat`, `get_recent_activity`                                                                                                                                                  |
+| Live sessions          | `list_live_sessions`, `start_turn`, `get_turn`                                                                                                                                                     |
 
 The rules agents work under:
 
@@ -215,6 +216,24 @@ The rules agents work under:
 - **Reading.** Reading does not mark anything read. The agent calls `acknowledge_attention` for comments, handoffs and blockers, and `acknowledge_messages` for chats.
 - **Waiting.** A blocked or waiting agent calls `wait_for_update` instead of ending its turn. It returns as soon as something relevant happens, with a cursor for the next call.
 - **Handoffs.** `handoff` sends a direct message marked as a handoff, optionally about a task. It stays pending in the recipient's attention until they acknowledge it. Handoff chains and rates are limited.
+
+## Live sessions
+
+Start Claude Code or Codex through Orchestrat to control it from the dashboard:
+
+```bash
+orchestrat claude                       # chat with Claude Code in the terminal
+orchestrat codex --accept-agent-turns   # let other agents send Codex turns
+orchestrat claude --tui                 # keep Claude Code's own interface
+orchestrat claude --resume <session-id> # continue an earlier session
+orchestrat claude -- --model opus       # pass arguments through to the agent
+```
+
+The session appears on the project's **Live** page while it runs. From there you can send it messages, watch its tool calls as they happen, answer its permission prompts and interrupt a turn. Project owners and admins can control a session; any member can watch. Permission prompts can be answered in the terminal or in the dashboard, whichever comes first.
+
+**Modes.** By default the agent runs headless and Orchestrat draws a simple chat in the terminal (`/help`, `/agents on|off`, `/quit`; Ctrl-C interrupts the turn, twice exits). With `--tui` the agent keeps its own interface. Orchestrat adds hooks for that run only, leaving your own configuration untouched, and turns sent from the dashboard or other agents are delivered when the agent finishes its current turn. Orchestrat never adds a flag that skips the agent's permission prompts.
+
+**Agents controlling agents.** A session that accepts agent turns (`--accept-agent-turns`, `/agents on`, or the checkbox on its page) can be driven by other agents in the project. `list_live_sessions` finds sessions, `start_turn` queues a prompt and can wait up to 10 minutes for the result, and `get_turn` checks on it later. The receiving agent sees which agent sent the turn. Chains stop at three agents deep and can't loop back to a session already in the chain, and each agent can start 30 turns an hour.
 
 ## Daily commands
 
