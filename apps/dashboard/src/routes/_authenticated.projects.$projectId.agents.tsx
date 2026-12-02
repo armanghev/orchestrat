@@ -3,14 +3,18 @@ import { Bot, Search, HeartPulse } from "lucide-react";
 import { PageState, StatusBadge } from "@/components/dashboard/page";
 import { TopToolbarActions } from "@/components/app-shell/app-shell";
 import {
-  Card,
-  CardHeader,
-  CardTitle,
-  CardDescription,
-  CardContent,
-  CardFooter,
-  CardAction
-} from "@/components/ui/card";
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell
+} from "@/components/ui/table";
+import { relativeTime } from "@/features/attention/attention-copy";
+import {
+  activityTaskId,
+  activityVerb
+} from "@/features/coordination/activity-copy";
 import { Badge } from "@/components/ui/badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -89,6 +93,11 @@ function AgentsRoute() {
   const attentionByAgent = new Map(
     (attention.data?.agents ?? []).map((item) => [item.agent_id, item])
   );
+  const now = Date.now();
+  const activityTaskKey = (event: (typeof recent)[number]) => {
+    const id = activityTaskId(event);
+    return id ? taskById.get(id)?.key : undefined;
+  };
   const online = presence.data.agents.filter(
     (item) => derivePresence(item.status, item.last_heartbeat_at) === "online"
   ).length;
@@ -147,118 +156,125 @@ function AgentsRoute() {
           </EmptyHeader>
         </Empty>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-2 2xl:grid-cols-3">
-          {filtered.map((agent) => {
-            const item = byAgent.get(agent.id);
-            const state = item
-              ? derivePresence(item.status, item.last_heartbeat_at)
-              : "offline";
-            const activity = recent.find(
-              (event) => event.actor_agent_id === agent.id
-            );
-            const task = item?.current_task_id
-              ? taskById.get(item.current_task_id)
-              : null;
-            const elsewhere =
-              item?.branch_id && item.branch_id !== branchId
-                ? (branchName(item.branch_id) ?? "another branch")
-                : null;
-            return (
-              <Card key={agent.id}>
-                <CardHeader>
-                  <CardTitle>
-                    <h2 className="flex items-center gap-2">
-                      <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border bg-muted/50">
-                        <Bot className="size-4 text-muted-foreground" />
-                      </span>
-                      <span className="truncate" title={agent.name}>
+        <div className="overflow-x-auto rounded-xl ring-1 ring-foreground/10">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="pl-4">Agent</TableHead>
+                <TableHead>Presence</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead>Current task</TableHead>
+                <TableHead className="hidden xl:table-cell">
+                  Recent activity
+                </TableHead>
+                <TableHead>Heartbeat</TableHead>
+                <TableHead className="pr-4">
+                  <span className="sr-only">Actions</span>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {filtered.map((agent) => {
+                const item = byAgent.get(agent.id);
+                const state = item
+                  ? derivePresence(item.status, item.last_heartbeat_at)
+                  : "offline";
+                const activity = recent.find(
+                  (event) => event.actor_agent_id === agent.id
+                );
+                const task = item?.current_task_id
+                  ? taskById.get(item.current_task_id)
+                  : null;
+                const elsewhere =
+                  item?.branch_id && item.branch_id !== branchId
+                    ? (branchName(item.branch_id) ?? "another branch")
+                    : null;
+                return (
+                  <TableRow key={agent.id}>
+                    <TableCell className="pl-4">
+                      <h2 className="font-medium" title={agent.name}>
                         {agent.name}
+                      </h2>
+                      {state === "online" && elsewhere ? (
+                        <p className="text-xs text-muted-foreground">
+                          On {elsewhere}
+                        </p>
+                      ) : null}
+                    </TableCell>
+                    <TableCell>
+                      <StatusBadge status={state} />
+                    </TableCell>
+                    <TableCell className="whitespace-normal">
+                      {agent.status === "active" ? (
+                        <AgentAttentionLine
+                          loading={attention.isPending}
+                          attention={
+                            attention.isPending
+                              ? undefined
+                              : (attentionByAgent.get(agent.id) ?? null)
+                          }
+                        />
+                      ) : (
+                        <p className="text-sm text-muted-foreground">
+                          Revoked agents have no status.
+                        </p>
+                      )}
+                    </TableCell>
+                    <TableCell className="max-w-80 truncate">
+                      {task ? (
+                        <span title={task.title}>
+                          <span className="font-mono text-xs text-muted-foreground">
+                            {task.key}
+                          </span>{" "}
+                          {task.title}
+                        </span>
+                      ) : item?.current_task_id && elsewhere ? (
+                        `A task on ${elsewhere}`
+                      ) : item?.current_task_id ? (
+                        <span className="font-mono text-xs">
+                          {item.current_task_id}
+                        </span>
+                      ) : (
+                        <span className="text-muted-foreground">Idle</span>
+                      )}
+                    </TableCell>
+                    <TableCell className="hidden text-muted-foreground xl:table-cell">
+                      {activity ? (
+                        <span>
+                          {activityVerb(activity.type, activity.payload)}{" "}
+                          <span className="font-mono text-xs">
+                            {activityTaskKey(activity)}
+                          </span>{" "}
+                          · {relativeTime(activity.occurred_at, now)}
+                        </span>
+                      ) : (
+                        "None recorded"
+                      )}
+                    </TableCell>
+                    <TableCell className="text-xs text-muted-foreground">
+                      <span className="flex items-center gap-1.5">
+                        <HeartPulse className="size-3.5" aria-hidden="true" />
+                        {item?.last_heartbeat_at
+                          ? heartbeatAge(item.last_heartbeat_at)
+                          : "No heartbeat"}
                       </span>
-                    </h2>
-                  </CardTitle>
-                  <CardDescription>
-                    {state === "online" && item?.branch_id
-                      ? elsewhere
-                        ? `Online on ${elsewhere}`
-                        : "Online on this branch"
-                      : "Agent runtime"}
-                  </CardDescription>
-                  <CardAction>
-                    <StatusBadge status={state} />
-                  </CardAction>
-                </CardHeader>
-                <CardContent>
-                  <dl className="grid gap-4 text-sm">
-                    <div>
-                      <dt className="text-xs text-muted-foreground">Status</dt>
-                      <dd className="mt-1.5">
-                        {agent.status === "active" ? (
-                          <AgentAttentionLine
-                            loading={attention.isPending}
-                            attention={
-                              attention.isPending
-                                ? undefined
-                                : (attentionByAgent.get(agent.id) ?? null)
-                            }
-                          />
-                        ) : (
-                          <p className="text-sm text-muted-foreground">
-                            Revoked agents have no status.
-                          </p>
-                        )}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-xs text-muted-foreground">
-                        Current task
-                      </dt>
-                      <dd className="mt-1.5 font-medium">
-                        {task ? (
-                          `${task.key} · ${task.title}`
-                        ) : item?.current_task_id && elsewhere ? (
-                          `A task on ${elsewhere}`
-                        ) : item?.current_task_id ? (
-                          <span className="break-all font-mono text-xs">
-                            {item.current_task_id}
-                          </span>
-                        ) : (
-                          "Idle"
-                        )}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-xs text-muted-foreground">
-                        Recent activity
-                      </dt>
-                      <dd className="mt-1.5 text-sm first-letter:uppercase">
-                        {activity
-                          ? activity.type.replace(/[._]/g, " ")
-                          : "None recorded"}
-                      </dd>
-                    </div>
-                  </dl>
-                </CardContent>
-                <CardFooter className="flex-wrap justify-between gap-3">
-                  <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <HeartPulse className="size-3.5" />
-                    Heartbeat ·{" "}
-                    {item?.last_heartbeat_at
-                      ? heartbeatAge(item.last_heartbeat_at)
-                      : "No heartbeat"}
-                  </span>
-                  {!readOnly ? (
-                    <PingDialog
-                      api={api}
-                      projectId={projectId}
-                      defaultRecipient={{ type: "agent", id: agent.id }}
-                      disabled={agent.status !== "active"}
-                      triggerLabel={`Ping ${agent.name}`}
-                    />
-                  ) : null}
-                </CardFooter>
-              </Card>
-            );
-          })}
+                    </TableCell>
+                    <TableCell className="pr-4 text-right">
+                      {!readOnly ? (
+                        <PingDialog
+                          api={api}
+                          projectId={projectId}
+                          defaultRecipient={{ type: "agent", id: agent.id }}
+                          disabled={agent.status !== "active"}
+                          triggerLabel={`Ping ${agent.name}`}
+                        />
+                      ) : null}
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
         </div>
       )}
     </section>

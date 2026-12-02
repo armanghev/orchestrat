@@ -213,7 +213,7 @@ describe("dashboard routes", () => {
     ).toHaveAttribute("href", "/setup");
   });
 
-  it("renders project overview metadata", async () => {
+  it("renders the project overview", async () => {
     const expected = project();
     await renderDashboardRoute({
       path: `/projects/${expected.id}/overview`,
@@ -225,7 +225,9 @@ describe("dashboard routes", () => {
     });
     await screen.findByText("Online agents");
     expect(screen.getByRole("heading", { name: "Overview" })).toBeVisible();
-    expect(screen.getByText(expected.slug)).toBeVisible();
+    expect(
+      screen.getByRole("heading", { name: "Tasks needing attention" })
+    ).toBeVisible();
   });
 
   it("renders mission-control summaries and only MVP navigation", async () => {

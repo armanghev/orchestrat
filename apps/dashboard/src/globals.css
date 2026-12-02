@@ -163,6 +163,11 @@
     @apply mx-auto flex w-full max-w-7xl flex-col gap-6 p-4 sm:p-6 lg:max-w-[max(80rem,75%)] lg:p-8;
   }
 
+  /* Boards and timelines use the whole main area on wide screens. */
+  .dashboard-page-wide {
+    @apply lg:max-w-none;
+  }
+
   .metric-card {
     background: linear-gradient(
       180deg,
