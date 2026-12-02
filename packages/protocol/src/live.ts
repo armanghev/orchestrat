@@ -11,6 +11,7 @@ export const liveErrorCodeSchema = z.enum([
   "LIVE_SESSION_NOT_FOUND",
   "LIVE_SESSION_OFFLINE",
   "LIVE_SESSION_CLOSED",
+  "LIVE_SESSION_WATCH_ONLY",
   "LIVE_TURNS_DISABLED",
   "LIVE_TURN_NOT_FOUND",
   "LIVE_TURN_STATE",
@@ -45,7 +46,11 @@ export type LiveHarness = z.infer<typeof liveHarnessSchema>;
  * tui: the agent's own interface; Orchestrat watches through hooks and
  * delivers queued turns when the agent's current turn ends.
  */
-export const liveModeSchema = z.enum(["headless", "tui"]);
+/**
+ * headless: Orchestrat drives the agent. tui: the agent keeps its own
+ * terminal. watch: a desktop app's session, shown but not controlled.
+ */
+export const liveModeSchema = z.enum(["headless", "tui", "watch"]);
 export type LiveMode = z.infer<typeof liveModeSchema>;
 
 export const liveSessionStatusSchema = z.enum([

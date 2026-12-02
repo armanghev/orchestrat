@@ -38,6 +38,7 @@ import { Composer } from "./live-composer";
 import { SessionUsage, turnUsageLine } from "./live-usage";
 import {
   harnessLabel,
+  modeSuffix,
   sessionStatus,
   turnOrigin,
   turnSettings
@@ -150,7 +151,7 @@ export function LiveSessionPage({
             <span aria-hidden="true">·</span>
             <span className="truncate">
               {harnessLabel(session.harness)} in {session.label}
-              {session.mode === "tui" ? " · its own terminal" : ""}
+              {modeSuffix(session.mode)}
             </span>
           </p>
         </div>
@@ -169,7 +170,12 @@ export function LiveSessionPage({
             <DropdownMenuLabel>Session</DropdownMenuLabel>
             <DropdownMenuCheckboxItem
               checked={session.accepts_agent_turns}
-              disabled={!canControl || closed || toggle.isPending}
+              disabled={
+                !canControl ||
+                closed ||
+                session.mode === "watch" ||
+                toggle.isPending
+              }
               onCheckedChange={(value) => toggle.mutate(value === true)}
             >
               Other agents can send turns
@@ -211,6 +217,11 @@ export function LiveSessionPage({
         <p className="pb-6 text-center text-sm text-muted-foreground">
           This session has ended. Run the agent again with orchestrat to start a
           new one.
+        </p>
+      ) : session.mode === "watch" ? (
+        <p className="pb-6 text-center text-sm text-muted-foreground">
+          This session runs in a desktop app. Orchestrat shows its activity but
+          can’t send it messages.
         </p>
       ) : canControl ? (
         <Composer
@@ -284,7 +295,7 @@ function TurnItem({
           {turn.prompt}
         </p>
         <p className="px-1 text-xs text-muted-foreground">
-          {turnOrigin(turn, agentName)}
+          {turnOrigin(turn, agentName, session.mode)}
           {settings ? <span className="font-mono"> · {settings}</span> : null}
         </p>
       </div>

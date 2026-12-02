@@ -201,7 +201,10 @@ export class LiveSessionService {
           harness: input.harness,
           mode: input.mode,
           label: input.label,
-          acceptsAgentTurns: input.accepts_agent_turns ?? false,
+          acceptsAgentTurns:
+            input.mode === "watch"
+              ? false
+              : (input.accepts_agent_turns ?? false),
           externalSessionId: input.external_session_id ?? null,
           lastSeenAt: now,
           createdAt: now,
@@ -1176,6 +1179,12 @@ export class LiveSessionService {
     await this.permissions.projectEditor(userId, projectId);
     return this.db.transaction(async (tx) => {
       const row = await this.projectSession(tx, projectId, liveSessionId, true);
+      if (row.mode === "watch" && acceptsAgentTurns)
+        throw new ApiError(
+          409,
+          "LIVE_SESSION_WATCH_ONLY",
+          "That session runs in a desktop app; Orchestrat can only watch it."
+        );
       const [updated] = await tx
         .update(liveSessions)
         .set({
@@ -1278,6 +1287,12 @@ export class LiveSessionService {
         409,
         "LIVE_SESSION_OFFLINE",
         "That live session isn't connected right now."
+      );
+    if (row.mode === "watch")
+      throw new ApiError(
+        409,
+        "LIVE_SESSION_WATCH_ONLY",
+        "That session runs in a desktop app; Orchestrat can only watch it."
       );
   }
 

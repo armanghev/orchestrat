@@ -92,8 +92,9 @@ async function setup() {
   };
   const openLive = async (
     agent: { token: string },
-    harness: "claude-code" | "codex",
-    accepts = false
+    harness: string,
+    accepts = false,
+    mode = "headless"
   ) => {
     const session = (
       await asAgent(agent, "POST", "/sessions", {
@@ -104,7 +105,7 @@ async function setup() {
     const response = await asAgent(agent, "POST", "/live-sessions", {
       agent_session_id: session.id,
       harness,
-      mode: "headless",
+      mode,
       label: `${harness} in repo`,
       accepts_agent_turns: accepts
     });
@@ -560,6 +561,52 @@ test("usage adds up by model and agent, and the latest limits show", async () =>
     assert.equal(body.days.length, 1);
     assert.equal(body.limits[0].usage.limits[0].used_percent, 42);
     assert.equal(body.limits[0].usage.context_window, 200_000);
+  } finally {
+    await app.close();
+  }
+});
+
+test("other agents and desktop app sessions: any harness, and watch sessions take no turns", async () => {
+  const { app, asHuman, createAgent, openLive } = await setup();
+  try {
+    const agent = await createAgent("gemini");
+    const gemini = await openLive(agent, "gemini");
+    const sent = await asHuman(
+      "alice",
+      "POST",
+      `/live-sessions/${gemini.id}/turns`,
+      {
+        prompt: "hello"
+      }
+    );
+    assert.equal(sent.statusCode, 201, sent.body);
+
+    const desktop = await openLive(agent, "claude-code", true, "watch");
+    const detail = (
+      await asHuman("alice", "GET", `/live-sessions/${desktop.id}`)
+    ).json();
+    assert.equal(detail.live_session.mode, "watch");
+    // Asked for, but a watched session never takes agent turns.
+    assert.equal(detail.live_session.accepts_agent_turns, false);
+    const refused = await asHuman(
+      "alice",
+      "POST",
+      `/live-sessions/${desktop.id}/turns`,
+      {
+        prompt: "hello"
+      }
+    );
+    assert.equal(refused.statusCode, 409);
+    assert.equal(refused.json().error.code, "LIVE_SESSION_WATCH_ONLY");
+    const toggled = await asHuman(
+      "alice",
+      "PATCH",
+      `/live-sessions/${desktop.id}`,
+      {
+        accepts_agent_turns: true
+      }
+    );
+    assert.equal(toggled.statusCode, 409);
   } finally {
     await app.close();
   }

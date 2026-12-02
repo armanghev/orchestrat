@@ -15,7 +15,7 @@ import { cn } from "@/lib/cn";
 import { AgentLogo, StatusDot } from "./agent-logo";
 import { liveSessionsQueryOptions } from "./query-options";
 import { UsageView } from "./live-usage";
-import { harnessLabel, sessionStatus } from "./live-labels";
+import { harnessLabel, modeSuffix, sessionStatus } from "./live-labels";
 
 const DESCRIPTION =
   "Coding agents started through Orchestrat, such as orchestrat claude, codex or gemini. Open one to chat with it, watch its work and answer its approvals.";
@@ -92,7 +92,7 @@ export function LiveSessionsPage({
                         </span>
                         <span className="truncate text-xs text-muted-foreground">
                           {harnessLabel(session.harness)} in {session.label}
-                          {session.mode === "tui" ? " · its own terminal" : ""}
+                          {modeSuffix(session.mode)}
                           {session.queued_turns
                             ? ` · ${session.queued_turns} queued`
                             : ""}

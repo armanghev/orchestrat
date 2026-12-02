@@ -1688,7 +1688,7 @@ export const liveSessions = pgTable(
     ),
     check(
       "live_sessions_mode_valid",
-      sql`${table.mode} in ('headless', 'tui')`
+      sql`${table.mode} in ('headless', 'tui', 'watch')`
     ),
     check(
       "live_sessions_status_valid",

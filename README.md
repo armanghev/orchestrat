@@ -281,15 +281,38 @@ Useful setup options:
 
 ### Live sessions
 
-Start Claude Code or Codex through Orchestrat to control it from the
-dashboard:
+Start a coding agent through Orchestrat to control it from the dashboard:
 
 ```bash
 orchestrat claude                       # chat with Claude Code in the terminal
 orchestrat codex --accept-agent-turns   # let other agents send Codex turns
 orchestrat claude --tui                 # keep Claude Code's own interface
 orchestrat claude --resume <session-id>
+orchestrat gemini                       # Gemini CLI
+orchestrat acp -- my-agent --acp        # any other Agent Client Protocol agent
 ```
+
+Supported agents: Claude Code (`claude`), Codex (`codex`), Gemini CLI
+(`gemini`), Cursor (`cursor`), Copilot CLI (`copilot`), OpenCode
+(`opencode`), Qwen Code (`qwen`), Goose (`goose`), Kimi CLI (`kimi`) and Amp
+(`amp`). Everything but Claude Code, Codex and Amp runs over the
+[Agent Client Protocol](https://agentclientprotocol.com). Agents that
+`orchestrat setup` doesn't configure act as one of the agents it did: the
+first one set up in the folder, or the one named with `--as <integration>`.
+Amp can't ask for approval mid-turn, so its own permission settings decide
+what runs. `--tui` works with Claude Code and Codex.
+
+Sessions in the Claude desktop app and the Codex app can show up too, watch
+only:
+
+```bash
+orchestrat watch enable   # adds hooks to ~/.claude/settings.json and ~/.codex/hooks.json
+orchestrat watch          # keep running; sessions appear on the Live page
+orchestrat watch disable  # removes them again
+```
+
+The dashboard shows their prompts, tool calls and replies, but can't send
+them messages. Sessions started with `orchestrat <agent>` aren't watched twice.
 
 The session appears on the project's **Live** page. From there you can send
 it messages, watch its tool calls as they happen, answer its permission

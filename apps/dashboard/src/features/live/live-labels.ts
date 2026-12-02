@@ -22,7 +22,19 @@ export const harnessLabel = (harness: LiveSession["harness"]) =>
   HARNESS_LABELS[harness] ?? harness;
 
 export const modeLabel = (mode: LiveSession["mode"]) =>
-  mode === "tui" ? "Native terminal" : "Orchestrat chat";
+  mode === "tui"
+    ? "Native terminal"
+    : mode === "watch"
+      ? "Desktop app"
+      : "Orchestrat chat";
+
+/** What follows "Claude Code in repo" for sessions Orchestrat doesn't draw. */
+export const modeSuffix = (mode: LiveSession["mode"]) =>
+  mode === "tui"
+    ? " · its own terminal"
+    : mode === "watch"
+      ? " · desktop app"
+      : "";
 
 type BadgeVariant =
   "success" | "info" | "warning" | "secondary" | "destructive";
@@ -65,9 +77,11 @@ export function turnStatus(status: LiveTurnStatus): {
 
 export function turnOrigin(
   turn: LiveTurn,
-  agentName: (id: string) => string | undefined
+  agentName: (id: string) => string | undefined,
+  mode?: LiveSession["mode"]
 ) {
-  if (turn.origin.type === "local") return "Typed in the terminal";
+  if (turn.origin.type === "local")
+    return mode === "watch" ? "Typed in the app" : "Typed in the terminal";
   if (turn.origin.type === "human") return "Sent from the dashboard";
   const name = turn.origin.agent_id
     ? agentName(turn.origin.agent_id)

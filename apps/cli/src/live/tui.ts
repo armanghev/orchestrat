@@ -179,7 +179,7 @@ export async function listCodexHooks(
   }
 }
 
-type HookPayload = Record<string, unknown>;
+export type HookPayload = Record<string, unknown>;
 export type HookReply = { block?: string };
 
 /** Reads the last assistant text from a Claude Code transcript (JSONL). */
