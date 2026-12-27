@@ -37,6 +37,7 @@
   },
   "devDependencies": {
     "@orchestrat/mcp": "workspace:*",
+    "@orchestrat/protocol": "workspace:*",
     "@orchestrat/sdk": "workspace:*",
     "@types/node": "^24.3.0",
     "esbuild": "^0.28.2",

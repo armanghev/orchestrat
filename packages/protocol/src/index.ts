@@ -2,6 +2,7 @@ import { z } from "zod";
 import { attentionErrorCodeSchema } from "./attention.js";
 import { authErrorCodeSchema } from "./auth.js";
 import { branchErrorCodeSchema } from "./branches.js";
+import { liveErrorCodeSchema } from "./live.js";
 
 export const healthResponseSchema = z.object({ status: z.literal("ok") });
 export type HealthResponse = z.infer<typeof healthResponseSchema>;
@@ -93,7 +94,8 @@ export const errorCodeSchema = z.union([
   documentErrorCodeSchema,
   attentionErrorCodeSchema,
   branchErrorCodeSchema,
-  authErrorCodeSchema
+  authErrorCodeSchema,
+  liveErrorCodeSchema
 ]);
 export type ErrorCode = z.infer<typeof errorCodeSchema>;
 
@@ -883,7 +885,9 @@ export const realtimeEntityTypeSchema = z.enum([
   "branch",
   "merge",
   "decision",
-  "repository"
+  "repository",
+  "live",
+  "turn"
 ]);
 export type RealtimeEntityType = z.infer<typeof realtimeEntityTypeSchema>;
 
@@ -1424,6 +1428,7 @@ export * from "./branches.js";
 export * from "./merges.js";
 export * from "./repository.js";
 export * from "./integrations.js";
+export * from "./live.js";
 
 import {
   repositoryProviderSchema,

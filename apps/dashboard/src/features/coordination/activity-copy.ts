@@ -59,7 +59,16 @@ export function activityVerb(type: string, payload: ActivityPayload = {}) {
     "credential.issued": "issued a credential",
     "credential.revoked": "revoked a credential",
     "hook.triggered": "triggered a hook",
-    "run.failed": "reported a failed run"
+    "run.failed": "reported a failed run",
+    "live.opened": "started a live session",
+    "live.updated": "updated a live session",
+    "live.closed": "ended a live session",
+    "turn.queued": "queued a turn",
+    "turn.started": "started a turn",
+    "turn.finished": "finished a turn",
+    "turn.interrupt_requested": "asked to interrupt a turn",
+    "turn.approval_requested": "asked for approval to use a tool",
+    "turn.approval_resolved": "answered a tool approval"
   };
   const [entity, action] = type.split(".");
   return (

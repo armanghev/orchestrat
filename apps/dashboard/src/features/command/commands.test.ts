@@ -43,6 +43,7 @@ describe("buildCommands", () => {
       "navigate:overview",
       "navigate:tasks",
       "navigate:agents",
+      "navigate:live",
       "navigate:documents",
       "navigate:messages",
       "navigate:activity",

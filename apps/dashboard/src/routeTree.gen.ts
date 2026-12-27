@@ -38,6 +38,8 @@ import { Route as AuthenticatedProjectsProjectIdSettingsRouteImport } from './ro
 import { Route as AuthenticatedProjectsProjectIdTasksRouteImport } from './routes/_authenticated.projects.$projectId.tasks'
 import { Route as AuthenticatedRepositoryGithubSetupRouteImport } from './routes/_authenticated.repository.github.setup'
 import { Route as AuthenticatedOrganizationsOrganizationIdProjectsNewRouteImport } from './routes/_authenticated.organizations.$organizationId.projects.new'
+import { Route as AuthenticatedProjectsProjectIdLiveIndexRouteImport } from './routes/_authenticated.projects.$projectId.live.index'
+import { Route as AuthenticatedProjectsProjectIdLiveLiveSessionIdRouteImport } from './routes/_authenticated.projects.$projectId.live.$liveSessionId'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -204,6 +206,18 @@ const AuthenticatedOrganizationsOrganizationIdProjectsNewRoute =
     path: '/projects/new',
     getParentRoute: () => AuthenticatedOrganizationsOrganizationIdRoute,
   } as any)
+const AuthenticatedProjectsProjectIdLiveIndexRoute =
+  AuthenticatedProjectsProjectIdLiveIndexRouteImport.update({
+    id: '/live/',
+    path: '/live/',
+    getParentRoute: () => AuthenticatedProjectsProjectIdRoute,
+  } as any)
+const AuthenticatedProjectsProjectIdLiveLiveSessionIdRoute =
+  AuthenticatedProjectsProjectIdLiveLiveSessionIdRouteImport.update({
+    id: '/live/$liveSessionId',
+    path: '/live/$liveSessionId',
+    getParentRoute: () => AuthenticatedProjectsProjectIdRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -234,6 +248,8 @@ export interface FileRoutesByFullPath {
   '/organizations/$organizationId/': typeof AuthenticatedOrganizationsOrganizationIdIndexRoute
   '/projects/$projectId/': typeof AuthenticatedProjectsProjectIdIndexRoute
   '/organizations/$organizationId/projects/new': typeof AuthenticatedOrganizationsOrganizationIdProjectsNewRoute
+  '/projects/$projectId/live/$liveSessionId': typeof AuthenticatedProjectsProjectIdLiveLiveSessionIdRoute
+  '/projects/$projectId/live/': typeof AuthenticatedProjectsProjectIdLiveIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -262,6 +278,8 @@ export interface FileRoutesByTo {
   '/organizations/$organizationId': typeof AuthenticatedOrganizationsOrganizationIdIndexRoute
   '/projects/$projectId': typeof AuthenticatedProjectsProjectIdIndexRoute
   '/organizations/$organizationId/projects/new': typeof AuthenticatedOrganizationsOrganizationIdProjectsNewRoute
+  '/projects/$projectId/live/$liveSessionId': typeof AuthenticatedProjectsProjectIdLiveLiveSessionIdRoute
+  '/projects/$projectId/live': typeof AuthenticatedProjectsProjectIdLiveIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -294,6 +312,8 @@ export interface FileRoutesById {
   '/_authenticated/organizations/$organizationId/': typeof AuthenticatedOrganizationsOrganizationIdIndexRoute
   '/_authenticated/projects/$projectId/': typeof AuthenticatedProjectsProjectIdIndexRoute
   '/_authenticated/organizations/$organizationId/projects/new': typeof AuthenticatedOrganizationsOrganizationIdProjectsNewRoute
+  '/_authenticated/projects/$projectId/live/$liveSessionId': typeof AuthenticatedProjectsProjectIdLiveLiveSessionIdRoute
+  '/_authenticated/projects/$projectId/live/': typeof AuthenticatedProjectsProjectIdLiveIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -326,6 +346,8 @@ export interface FileRouteTypes {
     | '/organizations/$organizationId/'
     | '/projects/$projectId/'
     | '/organizations/$organizationId/projects/new'
+    | '/projects/$projectId/live/$liveSessionId'
+    | '/projects/$projectId/live/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -354,6 +376,8 @@ export interface FileRouteTypes {
     | '/organizations/$organizationId'
     | '/projects/$projectId'
     | '/organizations/$organizationId/projects/new'
+    | '/projects/$projectId/live/$liveSessionId'
+    | '/projects/$projectId/live'
   id:
     | '__root__'
     | '/'
@@ -385,6 +409,8 @@ export interface FileRouteTypes {
     | '/_authenticated/organizations/$organizationId/'
     | '/_authenticated/projects/$projectId/'
     | '/_authenticated/organizations/$organizationId/projects/new'
+    | '/_authenticated/projects/$projectId/live/$liveSessionId'
+    | '/_authenticated/projects/$projectId/live/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -600,6 +626,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedOrganizationsOrganizationIdProjectsNewRouteImport
       parentRoute: typeof AuthenticatedOrganizationsOrganizationIdRoute
     }
+    '/_authenticated/projects/$projectId/live/': {
+      id: '/_authenticated/projects/$projectId/live/'
+      path: '/live'
+      fullPath: '/projects/$projectId/live/'
+      preLoaderRoute: typeof AuthenticatedProjectsProjectIdLiveIndexRouteImport
+      parentRoute: typeof AuthenticatedProjectsProjectIdRoute
+    }
+    '/_authenticated/projects/$projectId/live/$liveSessionId': {
+      id: '/_authenticated/projects/$projectId/live/$liveSessionId'
+      path: '/live/$liveSessionId'
+      fullPath: '/projects/$projectId/live/$liveSessionId'
+      preLoaderRoute: typeof AuthenticatedProjectsProjectIdLiveLiveSessionIdRouteImport
+      parentRoute: typeof AuthenticatedProjectsProjectIdRoute
+    }
   }
 }
 
@@ -642,6 +682,8 @@ interface AuthenticatedProjectsProjectIdRouteChildren {
   AuthenticatedProjectsProjectIdSettingsRoute: typeof AuthenticatedProjectsProjectIdSettingsRoute
   AuthenticatedProjectsProjectIdTasksRoute: typeof AuthenticatedProjectsProjectIdTasksRoute
   AuthenticatedProjectsProjectIdIndexRoute: typeof AuthenticatedProjectsProjectIdIndexRoute
+  AuthenticatedProjectsProjectIdLiveLiveSessionIdRoute: typeof AuthenticatedProjectsProjectIdLiveLiveSessionIdRoute
+  AuthenticatedProjectsProjectIdLiveIndexRoute: typeof AuthenticatedProjectsProjectIdLiveIndexRoute
 }
 
 const AuthenticatedProjectsProjectIdRouteChildren: AuthenticatedProjectsProjectIdRouteChildren =
@@ -668,6 +710,10 @@ const AuthenticatedProjectsProjectIdRouteChildren: AuthenticatedProjectsProjectI
       AuthenticatedProjectsProjectIdTasksRoute,
     AuthenticatedProjectsProjectIdIndexRoute:
       AuthenticatedProjectsProjectIdIndexRoute,
+    AuthenticatedProjectsProjectIdLiveLiveSessionIdRoute:
+      AuthenticatedProjectsProjectIdLiveLiveSessionIdRoute,
+    AuthenticatedProjectsProjectIdLiveIndexRoute:
+      AuthenticatedProjectsProjectIdLiveIndexRoute,
   }
 
 const AuthenticatedProjectsProjectIdRouteWithChildren =

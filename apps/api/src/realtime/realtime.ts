@@ -29,7 +29,9 @@ const entityTypes = new Set([
   "branch",
   "merge",
   "decision",
-  "repository"
+  "repository",
+  "live",
+  "turn"
 ]);
 const pendingEvents = new WeakMap<object, ProjectEvent[]>();
 const pendingNotices = new WeakMap<object, RealtimeNotice[]>();

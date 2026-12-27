@@ -374,7 +374,10 @@ function ProjectLayout() {
     queryFn: () => api.getProfile()
   });
   const location = useLocation();
-  const route = location.pathname.split("/").at(-1) as NavigationDestination;
+  // /projects/<id>/<page>[/<item>]: the page names the route, so a nested
+  // page such as a live session keeps its section active.
+  const parts = location.pathname.split("/");
+  const route = (parts[3] ?? parts.at(-1)) as NavigationDestination;
   // Without ?branch= a page shows the default branch. When the default moves
   // (another admin, a repository connect), the page keeps the branch it
   // showed and names it in the URL, instead of switching under the person

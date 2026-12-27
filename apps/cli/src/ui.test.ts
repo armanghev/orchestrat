@@ -154,7 +154,11 @@ test("setup renders authorization before detected agents", () => {
     { id: "project-123", name: "Project", organization_name: "Org" },
     { interactive: true, components }
   );
-  renderDetectedAgents([], { interactive: true, write: () => undefined, components });
+  renderDetectedAgents([], {
+    interactive: true,
+    write: () => undefined,
+    components
+  });
   assert.deepEqual(calls, [
     "intro:Welcome to Orchestrat",
     "success:Authenticated",

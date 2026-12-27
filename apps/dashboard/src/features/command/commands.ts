@@ -21,6 +21,7 @@ export const navigationDestinations = [
   "overview",
   "tasks",
   "agents",
+  "live",
   "documents",
   "messages",
   "activity",

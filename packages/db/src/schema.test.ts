@@ -13,6 +13,10 @@ import {
 } from "./schema-branches.js";
 import {
   agentLifecycleEvents,
+  agentTurnEvents,
+  agentTurns,
+  liveApprovals,
+  liveSessions,
   documentAttachments,
   projectBranches,
   cliCredentials,
@@ -74,7 +78,7 @@ test("agent lifecycle idempotency is project/agent scoped and hash-only", async 
       "utf8"
     )
   ) as { entries: { tag: string }[] };
-  assert.equal(journal.entries.at(-1)?.tag, "0019_agent_history_cascade");
+  assert.equal(journal.entries.at(-1)?.tag, "0020_live_sessions");
 });
 
 test("agent attention schema matches the 0015 migration", async () => {
@@ -662,4 +666,26 @@ test("project branches schema matches the 0016 migration", async () => {
       ),
       table
     );
+});
+
+test("live session tables have row level security and a migration", async () => {
+  const sql = await readFile(
+    new URL("../drizzle/0020_live_sessions.sql", import.meta.url),
+    "utf8"
+  );
+  for (const table of [
+    liveSessions,
+    agentTurns,
+    agentTurnEvents,
+    liveApprovals
+  ]) {
+    const config = getTableConfig(table);
+    assert.equal(config.enableRLS, true, config.name);
+    assert.match(
+      sql,
+      new RegExp(`ALTER TABLE "${config.name}" ENABLE ROW LEVEL SECURITY`),
+      config.name
+    );
+  }
+  assert.match(sql, /"offered_at"/);
 });
