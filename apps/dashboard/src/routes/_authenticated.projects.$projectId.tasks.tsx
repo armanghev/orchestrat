@@ -61,12 +61,16 @@ import {
   InputGroupAddon
 } from "@/components/ui/input-group";
 import {
+  agentPresenceQueryOptions,
+  agentsQueryOptions,
   coordinationKeys,
   taskCommentsQueryOptions,
   taskDependenciesQueryOptions,
   taskQueryOptions,
   tasksQueryOptions
 } from "@/features/coordination/query-options";
+import { derivePresence } from "@/features/agents/presence";
+import { relativeTime } from "@/features/attention/attention-copy";
 import { DashboardApiError, type ApiClient } from "@/lib/api/client";
 import { MarkdownContent } from "@/features/coordination/markdown-content";
 import {
@@ -154,6 +158,22 @@ function TasksRoute() {
   });
   const attention = useQuery(taskAttentionQueryOptions(api, projectId));
   const overlays = overlaysByTask(attention.data?.tasks);
+  const agents = useQuery(agentsQueryOptions(api, projectId));
+  const presence = useQuery(agentPresenceQueryOptions(api, projectId));
+  // Which online agent holds each task, for the board cards.
+  const agentByTask = new Map(
+    (presence.data?.agents ?? [])
+      .filter(
+        (item) =>
+          item.current_task_id &&
+          derivePresence(item.status, item.last_heartbeat_at) === "online"
+      )
+      .map((item) => [
+        item.current_task_id!,
+        agents.data?.agents.find((agent) => agent.id === item.agent_id)?.name
+      ])
+  );
+  const now = Date.now();
   const refresh = () =>
     queryClient.invalidateQueries({
       queryKey: coordinationKeys.tasks(projectId)
@@ -432,7 +452,10 @@ function TasksRoute() {
     </Empty>
   );
   return (
-    <section className="dashboard-page" aria-label="Project tasks">
+    <section
+      className="dashboard-page dashboard-page-wide"
+      aria-label="Project tasks"
+    >
       {!readOnly ? (
         <TopToolbarActions>
           <Button
@@ -543,7 +566,7 @@ function TasksRoute() {
                       )
                         move.mutate({ id, status });
                     }}
-                    className="w-72 shrink-0 snap-start rounded-xl bg-muted/50 p-3 transition-colors data-[drop-target]:bg-muted data-[drop-target]:ring-2 data-[drop-target]:ring-ring/50"
+                    className="w-72 shrink-0 snap-start rounded-xl 2xl:w-auto 2xl:min-w-60 2xl:flex-1 bg-muted/50 p-3 transition-colors data-[drop-target]:bg-muted data-[drop-target]:ring-2 data-[drop-target]:ring-ring/50"
                   >
                     <div className="mb-3 flex items-center justify-between gap-2">
                       <h2
@@ -590,10 +613,25 @@ function TasksRoute() {
                                   className="w-full text-left after:absolute after:inset-0"
                                   aria-label={`${task.key} ${task.title}`}
                                 >
-                                  <span className="block font-mono text-xs font-normal text-muted-foreground">
-                                    {task.key}
+                                  <span className="flex items-baseline justify-between gap-2 text-xs font-normal text-muted-foreground">
+                                    <span className="font-mono">
+                                      {task.key}
+                                    </span>
+                                    <span className="truncate">
+                                      {agentByTask.get(task.id) ? (
+                                        <span className="text-foreground">
+                                          {agentByTask.get(task.id)} ·{" "}
+                                        </span>
+                                      ) : null}
+                                      <time
+                                        dateTime={task.updated_at}
+                                        title={`Updated ${new Date(task.updated_at).toLocaleString()}`}
+                                      >
+                                        {relativeTime(task.updated_at, now)}
+                                      </time>
+                                    </span>
                                   </span>
-                                  <span className="mt-2 block text-sm font-medium leading-relaxed">
+                                  <span className="mt-1 block text-sm font-medium leading-snug">
                                     {task.title}
                                   </span>
                                 </button>
@@ -601,15 +639,25 @@ function TasksRoute() {
                               <OpenBlockLine overlay={overlays.get(task.id)} />
                             </CardHeader>
                             <CardContent className="flex items-center justify-between gap-2">
-                              <Badge
-                                variant={
-                                  task.priority === "urgent"
-                                    ? "destructive"
-                                    : "secondary"
-                                }
-                              >
-                                {task.priority} priority
-                              </Badge>
+                              {/* Only urgent and high earn a pill; the rest stay quiet. */}
+                              {task.priority === "urgent" ||
+                              task.priority === "high" ? (
+                                <Badge
+                                  variant={
+                                    task.priority === "urgent"
+                                      ? "destructive"
+                                      : "secondary"
+                                  }
+                                >
+                                  {task.priority} priority
+                                </Badge>
+                              ) : task.priority === "none" ? (
+                                <span />
+                              ) : (
+                                <span className="text-xs text-muted-foreground">
+                                  {task.priority} priority
+                                </span>
+                              )}
                               <span className="flex items-center gap-2">
                                 <UnreadBadge overlay={overlays.get(task.id)} />
                                 {task.comment_count > 0 ? (

@@ -93,7 +93,6 @@ export function StatusBadge({ status }: { status: string }) {
               : "secondary";
   return (
     <Badge variant={variant}>
-      <span className="size-1.5 rounded-full bg-current" aria-hidden="true" />
       {status.charAt(0).toLocaleUpperCase() +
         status.slice(1).replaceAll("_", " ")}
     </Badge>
